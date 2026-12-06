@@ -99,7 +99,7 @@ func _apply_safe_area() -> void:
 
 func _build_ui() -> void:
 	var bg := ColorRect.new()
-	bg.color = Color("#efe4cc")
+	bg.color = Color("#33271e")
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
@@ -116,17 +116,17 @@ func _build_ui() -> void:
 	header.add_theme_constant_override("separation", 8)
 	main_vbox.add_child(header)
 
-	var title := _make_label("KÖY BAKKALI", 26, Color("#4f331f"), true)
+	var title := _make_label("KÖY BAKKALI", 26, Color("#f6e5c1"), true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 
-	settings_button = _make_button("AYARLAR", 13, Color("#e4cfa3"), Color("#b89c6b"), Color("#4f331f"))
+	settings_button = _make_button("AYARLAR", 13, Color("#68472d"), Color("#c59b58"), Color("#fff1cc"))
 	settings_button.custom_minimum_size = Vector2(104, 36)
 	settings_button.pressed.connect(_open_settings_modal)
 	header.add_child(settings_button)
 
 	var summary_panel := PanelContainer.new()
-	summary_panel.add_theme_stylebox_override("panel", _box_style(Color("#4c6848"), Color("#374e34"), 14))
+	summary_panel.add_theme_stylebox_override("panel", _box_style(Color("#3d573e"), Color("#b79255"), 14))
 	main_vbox.add_child(summary_panel)
 
 	var sum_margin := _margin(12, 8, 12, 8)
@@ -170,8 +170,8 @@ func _build_ui() -> void:
 	sum_vbox.add_child(shop_progress_bar)
 
 	var scene_frame := PanelContainer.new()
-	scene_frame.add_theme_stylebox_override("panel", _box_style(Color("#7c5032"), Color("#54331d"), 14))
-	scene_frame.custom_minimum_size = Vector2(0, 440)
+	scene_frame.add_theme_stylebox_override("panel", _box_style(Color("#52351f"), Color("#d0a45f"), 14))
+	scene_frame.custom_minimum_size = Vector2(0, 500)
 	main_vbox.add_child(scene_frame)
 
 	shop_scene = ShopScene.new()
@@ -179,7 +179,7 @@ func _build_ui() -> void:
 	shop_scene.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scene_frame.add_child(shop_scene)
 
-	status_label = _make_label("Bakkal açıldı! İlk müşteriler yolda...", 13, Color("#5e4631"))
+	status_label = _make_label("Bakkal açıldı! İlk müşteriler yolda...", 13, Color("#f0d7a8"))
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	main_vbox.add_child(status_label)
 
@@ -189,15 +189,15 @@ func _build_ui() -> void:
 
 	var tab_titles: Array[String] = ["TOPTANCI", "REYONLAR", "EKİP & DEFTER", "KÖY & GÖREV"]
 	for i in range(tab_titles.size()):
-		var btn := _make_button(tab_titles[i], 12, Color("#dcc69a"), Color("#b59a69"), Color("#4a301c"))
+		var btn := _make_button(tab_titles[i], 12, Color("#68472d"), Color("#b79255"), Color("#f6e5c1"))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, 40)
+		btn.custom_minimum_size = Vector2(0, 36)
 		btn.pressed.connect(_select_tab.bind(i))
 		tab_bar.add_child(btn)
 		tab_buttons.append(btn)
 
 	var content_panel := PanelContainer.new()
-	content_panel.add_theme_stylebox_override("panel", _box_style(Color("#fbf4e4"), Color("#d4c19c"), 14))
+	content_panel.add_theme_stylebox_override("panel", _box_style(Color("#f0e2c5"), Color("#b18a50"), 14))
 	content_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main_vbox.add_child(content_panel)
 
@@ -386,9 +386,9 @@ func _select_tab(idx: int) -> void:
 	for i in range(tab_scrolls.size()):
 		tab_scrolls[i].visible = (i == idx)
 		var is_sel: bool = (i == idx)
-		var bg: Color = Color("#9e5d38") if is_sel else Color("#e2cfa6")
-		var fg: Color = Color("#fff8e8") if is_sel else Color("#4f331f")
-		tab_buttons[i].add_theme_stylebox_override("normal", _box_style(bg, Color("#7c4729"), 10))
+		var bg: Color = Color("#54734a") if is_sel else Color("#68472d")
+		var fg: Color = Color("#fff8e8") if is_sel else Color("#f2dfb6")
+		tab_buttons[i].add_theme_stylebox_override("normal", _box_style(bg, Color("#b79255"), 10))
 		tab_buttons[i].add_theme_color_override("font_color", fg)
 	_refresh_ui()
 
@@ -914,7 +914,7 @@ func _box_style(bg: Color, border: Color, radius: int) -> StyleBoxFlat:
 	s.bg_color = bg
 	s.border_color = border
 	s.set_border_width_all(2)
-	s.set_corner_radius_all(radius)
+	s.set_corner_radius_all(mini(radius, 4))
 	s.content_margin_left = 8
 	s.content_margin_right = 8
 	s.content_margin_top = 6

@@ -2,7 +2,7 @@ class_name ShopScene
 extends Control
 
 const VIRTUAL_W: float = 660.0
-const VIRTUAL_H: float = 440.0
+const VIRTUAL_H: float = 500.0
 
 var economy: EconomyManager
 var sound_manager: SoundManager
@@ -18,7 +18,7 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.randomize()
-	custom_minimum_size = Vector2(0, 440)
+	custom_minimum_size = Vector2(0, 500)
 	_preload_textures()
 
 func bind(econ: EconomyManager, snd: SoundManager) -> void:
@@ -64,7 +64,7 @@ func _on_sale_succeeded(_pid: String, prod_name: String, amount: int, _station_i
 	_popups.append({
 		"text": label_txt,
 		"x": 524.0,
-		"y": 212.0,
+		"y": 258.0,
 		"color": pop_col,
 		"alpha": 1.0
 	})
@@ -74,7 +74,7 @@ func _on_sale_missed(_pid: String, prod_name: String, station_id: String) -> voi
 	_popups.append({
 		"text": "%s bitti!" % prod_name,
 		"x": float(station_info["x"]),
-		"y": 172.0,
+		"y": 222.0,
 		"color": Color("#ff9e8a"),
 		"alpha": 1.0
 	})
@@ -120,85 +120,51 @@ func _process(delta: float) -> void:
 
 	queue_redraw()
 
-func _get_sky_color(dt: float) -> Color:
-	if dt < 0.25:
-		return Color("#a8d1a4")
-	elif dt < 0.60:
-		return Color("#96c9d6")
-	elif dt < 0.80:
-		return Color("#e0a672")
-	return Color("#344463")
-
 func _draw() -> void:
 	var scale_f: float = minf(size.x / VIRTUAL_W, size.y / VIRTUAL_H)
 	var ox: float = floor((size.x - VIRTUAL_W * scale_f) * 0.5)
 	var oy: float = floor((size.y - VIRTUAL_H * scale_f) * 0.5)
 
 	var dt: float = economy.day_time if economy != null else 0.18
-	var sky_col: Color = _get_sky_color(dt)
 	var is_night: bool = dt >= 0.78
 
-	draw_rect(Rect2(0, 0, size.x, size.y), sky_col.darkened(0.06))
+	draw_rect(Rect2(0, 0, size.x, size.y), Color("#30231b"))
 	draw_set_transform(Vector2(ox, oy), 0.0, Vector2(scale_f, scale_f))
 
 	var shop_lvl: int = economy.shop_level if economy != null else 1
 	var font: Font = ThemeDB.fallback_font
 
-	draw_rect(Rect2(0, 0, VIRTUAL_W, 336), sky_col)
-	if is_night:
-		draw_rect(Rect2(580, 24, 14, 14), Color("#fff5c0"))
-		for sx in [70, 145, 230, 410, 495, 540]:
-			draw_rect(Rect2(sx, 20 + (sx % 24), 3, 3), Color("#fffbe0"))
-	else:
-		var c1x: float = fmod(_time_elapsed * 6.0 + 40.0, 620.0)
-		var c2x: float = fmod(_time_elapsed * 4.0 + 380.0, 620.0)
-		_draw_cloud(c1x, 26.0)
-		_draw_cloud(c2x, 44.0)
+	_draw_interior_walls(shop_lvl, font, is_night)
+	_draw_interior_floor()
+	_draw_shop_lighting()
 
-	var hill_tint: Color = Color("#4a6659") if is_night else Color("#84b082")
-	draw_colored_polygon(PackedVector2Array([Vector2(0, 240), Vector2(120, 145), Vector2(260, 240)]), hill_tint)
-	draw_colored_polygon(PackedVector2Array([Vector2(410, 240), Vector2(540, 138), Vector2(660, 240)]), hill_tint.lightened(0.05))
+	_draw_wooden_shelf(134.0, 126.0)
+	_draw_grocery_rack(252.0, 126.0, shop_lvl >= 10)
 
-	draw_rect(Rect2(0, 336, VIRTUAL_W, 104), Color("#9c835e") if is_night else Color("#c6a97b"))
-	draw_rect(Rect2(0, 336, VIRTUAL_W, 10), Color("#735e43"))
-	draw_rect(Rect2(20, 346, 620, 14), Color("#948066") if is_night else Color("#b59d7e"))
-
-	_draw_tree(20.0, 250.0, is_night)
-	_draw_tree(638.0, 255.0, is_night)
-
-	_draw_shop_building(shop_lvl, font, is_night)
-
-	_draw_wooden_shelf(134.0, 134.0)
-	_draw_grocery_rack(252.0, 134.0, shop_lvl >= 10)
-
-	_draw_bread_crate(72.0, 272.0)
-	_draw_glass_cooler(206.0, 198.0, shop_lvl >= 2)
-	_draw_produce_stand(272.0, 268.0, shop_lvl >= 3)
-	_draw_deli_counter(332.0, 254.0, shop_lvl >= 4)
-	_draw_nuts_corner(386.0, 268.0, shop_lvl >= 7)
-	_draw_hardware_corner(434.0, 260.0, shop_lvl >= 15)
-	_draw_main_counter_and_shopkeeper(486.0, 246.0)
+	_draw_bread_crate(72.0, 310.0)
+	_draw_glass_cooler(206.0, 184.0, shop_lvl >= 2)
+	_draw_produce_stand(272.0, 304.0, shop_lvl >= 3)
+	_draw_deli_counter(332.0, 292.0, shop_lvl >= 4)
+	_draw_nuts_corner(386.0, 304.0, shop_lvl >= 7)
+	_draw_hardware_corner(434.0, 296.0, shop_lvl >= 15)
+	_draw_main_counter_and_shopkeeper(486.0, 298.0)
 
 	if economy != null and int(economy.staff_levels.get("apprentice", 0)) > 0:
 		var app_tex: Texture2D = _textures.get("res://assets/sprites/characters/staff_apprentice.png")
 		if app_tex != null:
 			var app_x: float = 176.0 + sin(_time_elapsed * 1.4) * 38.0
 			var app_bob: float = absf(cos(_time_elapsed * 4.5)) * 2.0
-			draw_texture_rect(app_tex, Rect2(app_x, 268.0 - app_bob, 32, 48), false)
+			draw_texture_rect(app_tex, Rect2(app_x, 330.0 - app_bob, 32, 48), false)
 
-	draw_rect(Rect2(578, 168, 32, 156), Color("#5c3822"))
-	draw_rect(Rect2(582, 174, 24, 150), Color("#b9824f"))
-	draw_rect(Rect2(586, 182, 16, 54), Color("#ffe999") if is_night else Color("#a8d6db"))
-	draw_rect(Rect2(568, 324, 48, 8), Color("#6e3b28"))
-	draw_rect(Rect2(572, 326, 40, 4), Color("#9c583c"))
+	_draw_entrance(is_night)
 	var bell_dx: float = sin(_time_elapsed * 32.0) * 3.0 * _bell_shake
-	draw_rect(Rect2(590 + bell_dx, 156, 8, 9), Color("#e3b64c"))
+	draw_rect(Rect2(590 + bell_dx, 184, 8, 9), Color("#e3b64c"))
 
 	for c in _customers:
 		_draw_customer_agent(c, font)
 
 	if _truck_active:
-		_draw_wholesaler_truck(_truck_x, 342.0)
+		_draw_wholesaler_truck(_truck_x, 418.0)
 
 	for pop in _popups:
 		var alpha: float = clampf(float(pop["alpha"]), 0.0, 1.0)
@@ -223,103 +189,162 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _draw_wholesaler_truck(tx: float, ty: float) -> void:
-	draw_rect(Rect2(tx, ty + 6, 76, 36), Color("#3b6e9c"))
-	draw_rect(Rect2(tx + 4, ty + 10, 68, 12), Color("#f2e6c9"))
-	draw_rect(Rect2(tx + 76, ty + 16, 30, 26), Color("#4a82b5"))
-	draw_rect(Rect2(tx + 86, ty + 20, 16, 12), Color("#bfe8ec"))
-	draw_rect(Rect2(tx + 14, ty + 38, 14, 14), Color("#2b2623"))
-	draw_rect(Rect2(tx + 82, ty + 38, 14, 14), Color("#2b2623"))
+	draw_rect(Rect2(tx + 2, ty + 10, 104, 34), Color("#392a20"))
+	draw_rect(Rect2(tx, ty + 4, 74, 34), Color("#496b70"))
+	draw_rect(Rect2(tx + 4, ty + 8, 66, 24), Color("#698b83"))
+	draw_rect(Rect2(tx + 10, ty + 14, 54, 2), Color("#d6bf86"))
+	draw_rect(Rect2(tx + 72, ty + 16, 30, 22), Color("#9b5838"))
+	draw_rect(Rect2(tx + 80, ty + 19, 16, 9), Color("#b8d5c7"))
+	draw_rect(Rect2(tx + 10, ty + 36, 16, 12), Color("#33241c"))
+	draw_rect(Rect2(tx + 82, ty + 36, 16, 12), Color("#33241c"))
+	draw_rect(Rect2(tx + 14, ty + 39, 8, 6), Color("#c59b58"))
+	draw_rect(Rect2(tx + 86, ty + 39, 8, 6), Color("#c59b58"))
 
-func _draw_shop_building(shop_lvl: int, font: Font, is_night: bool) -> void:
-	var outer_col: Color = Color("#6e462c")
-	var wall_col: Color = Color("#f0dfb9")
-	var wainscot_col: Color = Color("#c9945b")
-	var roof_col: Color = Color("#9e4b36")
-
+func _draw_interior_walls(shop_lvl: int, font: Font, is_night: bool) -> void:
+	var wood_col: Color = Color("#53351f")
+	var plaster_col: Color = Color("#dfc99e")
+	var wainscot_col: Color = Color("#9a623b")
 	if shop_lvl >= 15:
-		outer_col = Color("#5d646b")
-		wall_col = Color("#f5ebd4")
-		wainscot_col = Color("#8f969c")
-		roof_col = Color("#7d3829")
+		plaster_col = Color("#e8ddc1")
+		wainscot_col = Color("#7a817d")
 	elif shop_lvl >= 10:
-		outer_col = Color("#7c4332")
-		wall_col = Color("#f4e6c6")
-		wainscot_col = Color("#b57645")
-		roof_col = Color("#8f3f2c")
+		plaster_col = Color("#ead5ae")
+		wainscot_col = Color("#a9573e")
 	elif shop_lvl >= 5:
-		outer_col = Color("#874832")
-		wall_col = Color("#f2e2be")
-		wainscot_col = Color("#bd824c")
+		plaster_col = Color("#e4d1aa")
+		wainscot_col = Color("#aa7146")
 
-	draw_rect(Rect2(44, 92, 572, 244), outer_col)
-	draw_rect(Rect2(52, 100, 556, 228), wall_col)
-	draw_rect(Rect2(52, 242, 556, 86), wainscot_col)
-	draw_rect(Rect2(52, 240, 556, 6), Color("#7a4d2e"))
-	draw_rect(Rect2(52, 324, 556, 12), Color("#6e4427"))
+	draw_rect(Rect2(10, 12, 640, 366), Color("#241913"))
+	draw_rect(Rect2(16, 16, 628, 354), wood_col)
+	draw_rect(Rect2(24, 24, 612, 334), plaster_col)
+	draw_rect(Rect2(24, 242, 612, 116), wainscot_col)
+	draw_rect(Rect2(24, 238, 612, 8), Color("#684127"))
+	draw_rect(Rect2(24, 350, 612, 10), Color("#59361f"))
+	draw_rect(Rect2(28, 30, 604, 4), Color("#f2dfb6"))
 
-	if shop_lvl >= 15:
-		for px in [56.0, 322.0, 594.0]:
-			draw_rect(Rect2(px, 104, 12, 220), Color("#7b828a"))
-			draw_rect(Rect2(px - 2, 104, 16, 10), Color("#9ea5ad"))
+	for beam_x in [30.0, 124.0, 216.0, 406.0, 516.0, 624.0]:
+		draw_rect(Rect2(beam_x, 24, 7, 334), _color_with_alpha(Color("#754b2d"), 0.38))
+		draw_rect(Rect2(beam_x + 2, 24, 2, 334), _color_with_alpha(Color("#edcf99"), 0.22))
+	for row in range(9):
+		var scratch_y: float = 40.0 + float(row) * 21.0
+		for col in range(13):
+			var scratch_x: float = 36.0 + float(col) * 45.0 + float((row % 2) * 9)
+			if scratch_x < 570.0 and (row + col) % 3 == 0:
+				draw_rect(Rect2(scratch_x, scratch_y, 3, 2), _color_with_alpha(Color("#80613d"), 0.18))
 
-	draw_colored_polygon(PackedVector2Array([Vector2(26, 102), Vector2(330, 14), Vector2(634, 102)]), roof_col)
-	draw_rect(Rect2(26, 96, 608, 12), Color("#693022"))
-	for r in range(4):
-		var ry: float = 40.0 + float(r) * 14.0
-		var span: float = 70.0 + float(r) * 68.0
-		draw_line(Vector2(330.0 - span, ry), Vector2(330.0 + span, ry), Color("#6b2f21"), 2.0)
+	draw_rect(Rect2(42, 112, 62, 94), Color("#52351f"))
+	draw_rect(Rect2(48, 118, 50, 82), Color("#91b7ae"))
+	draw_rect(Rect2(51, 122, 44, 34), Color("#b9d1be"))
+	draw_rect(Rect2(51, 164, 44, 33), Color("#759893"))
+	draw_rect(Rect2(69, 118, 5, 82), Color("#ead5aa"))
+	draw_rect(Rect2(48, 156, 50, 5), Color("#ead5aa"))
+	draw_rect(Rect2(40, 208, 66, 5), Color("#50331e"))
+	draw_rect(Rect2(48, 126, 12, 3), _color_with_alpha(Color("#f4e7c7"), 0.65))
 
-	var sign_title: String = GameCatalog.get_shop_era_title(shop_lvl)
-	var sign_size: Vector2 = font.get_string_size(sign_title, HORIZONTAL_ALIGNMENT_LEFT, -1, 19)
-	var sign_w: float = maxf(220.0, sign_size.x + 36.0)
-	var sign_x: float = 330.0 - sign_w * 0.5
-	draw_rect(Rect2(sign_x - 4.0, 68, sign_w + 8.0, 44), Color("#5c3822"))
-	draw_rect(Rect2(sign_x, 73, sign_w, 34), Color("#ebd089"))
-	var text_x: float = 330.0 - sign_size.x * 0.5
-	draw_string(font, Vector2(text_x, 96), sign_title, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color("#472e1c"))
+	var title: String = GameCatalog.get_shop_era_title(shop_lvl)
+	draw_rect(Rect2(224, 52, 216, 50), Color("#392519"))
+	draw_rect(Rect2(230, 48, 204, 46), Color("#b98c4e"))
+	draw_rect(Rect2(235, 53, 194, 36), Color("#ead6a9"))
+	draw_rect(Rect2(239, 57, 186, 2), _color_with_alpha(Color("#fff1c9"), 0.72))
+	var title_size: Vector2 = font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
+	draw_string(font, Vector2(330.0 - title_size.x * 0.5, 76), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#56351f"))
+	draw_string(font, Vector2(330.0 - 20.0, 87), "✦  ✦  ✦", HORIZONTAL_ALIGNMENT_LEFT, -1, 7, Color("#a15d37"))
 
-	if shop_lvl >= 5:
-		for s in range(12):
-			var col: Color = Color("#b84b39") if s % 2 == 0 else Color("#f7ebd2")
-			draw_rect(Rect2(58 + s * 14, 114, 14, 13), col)
+	draw_rect(Rect2(548, 66, 48, 48), Color("#684127"))
+	draw_rect(Rect2(552, 70, 40, 40), Color("#ebd6a5"))
+	draw_circle(Vector2(572, 90), 14.0, Color("#f8edcf"))
+	draw_circle(Vector2(572, 90), 12.0, Color("#8c5937"))
+	draw_circle(Vector2(572, 90), 10.0, Color("#f7e8c5"))
+	draw_line(Vector2(572, 90), Vector2(572, 82), Color("#57381f"), 2.0)
+	draw_line(Vector2(572, 90), Vector2(578, 93), Color("#57381f"), 2.0)
 
-	var win_w: float = 74.0 if shop_lvl >= 10 else 56.0
-	draw_rect(Rect2(62, 134, win_w, 76), Color("#6e462c"))
-	draw_rect(Rect2(66, 138, win_w - 8.0, 68), Color("#ffe999") if is_night else Color("#9ed0d6"))
-	if not is_night:
-		_draw_village_houses(68.0, 186.0, win_w - 12.0)
-	draw_line(Vector2(66.0 + (win_w - 8.0) * 0.5, 138), Vector2(66.0 + (win_w - 8.0) * 0.5, 206), Color("#f0dfb9"), 3.0)
-	draw_line(Vector2(66, 172), Vector2(66.0 + win_w - 8.0, 172), Color("#f0dfb9"), 3.0)
+	draw_rect(Rect2(432, 112, 86, 45), Color("#66442a"))
+	draw_rect(Rect2(437, 117, 76, 35), Color("#e4c995"))
+	draw_string(font, Vector2(446, 130), "BUGÜN TAZE", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#62432a"))
+	draw_rect(Rect2(445, 136, 8, 9), Color("#bd4d37"))
+	draw_rect(Rect2(457, 136, 8, 9), Color("#86a458"))
+	draw_rect(Rect2(469, 136, 8, 9), Color("#e0ad4a"))
+	draw_rect(Rect2(481, 136, 8, 9), Color("#7f9b9d"))
+	draw_rect(Rect2(493, 136, 8, 9), Color("#a75a48"))
+	draw_rect(Rect2(430, 158, 90, 4), Color("#59391f"))
 
-	draw_line(Vector2(380, 108), Vector2(380, 126), Color("#472e1c"), 2.0)
-	draw_rect(Rect2(372, 126, 16, 7), Color("#e3b64c") if is_night else Color("#8c5832"))
+	draw_rect(Rect2(110, 108, 8, 128), Color("#644126"))
+	draw_rect(Rect2(112, 110, 4, 124), _color_with_alpha(Color("#e1be7e"), 0.35))
+	draw_rect(Rect2(514, 108, 8, 128), Color("#644126"))
+	draw_rect(Rect2(516, 110, 4, 124), _color_with_alpha(Color("#e1be7e"), 0.35))
 
-func _draw_village_houses(hx: float, hy: float, max_w: float) -> void:
-	draw_rect(Rect2(hx + 4, hy, 18, 16), Color("#e3cfa8"))
-	draw_colored_polygon(PackedVector2Array([Vector2(hx + 2, hy), Vector2(hx + 13, hy - 9), Vector2(hx + 24, hy)]), Color("#a8523c"))
-	if max_w > 48.0:
-		draw_rect(Rect2(hx + 28, hy + 2, 16, 14), Color("#d9c298"))
-		draw_colored_polygon(PackedVector2Array([Vector2(hx + 26, hy + 2), Vector2(hx + 36, hy - 6), Vector2(hx + 46, hy + 2)]), Color("#8f4634"))
+	var notice: String = "GÜN IŞIĞI" if not is_night else "AKŞAM"
+	draw_rect(Rect2(34, 218, 74, 14), Color("#6d4730"))
+	draw_string(font, Vector2(41, 229), notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("#f0d7a8"))
 
-func _draw_cloud(x: float, y: float) -> void:
-	draw_rect(Rect2(x, y + 6, 54, 12), Color("#f2f6e4"))
-	draw_rect(Rect2(x + 12, y, 28, 10), Color("#f2f6e4"))
+func _draw_interior_floor() -> void:
+	draw_rect(Rect2(18, 360, 624, 128), Color("#52371f"))
+	draw_rect(Rect2(24, 360, 612, 128), Color("#a77a4b"))
+	for row in range(6):
+		var plank_y: float = 362.0 + float(row) * 21.0
+		var plank_col: Color = Color("#b68a58") if row % 2 == 0 else Color("#a77a4b")
+		draw_rect(Rect2(25, plank_y, 610, 19), plank_col)
+		draw_rect(Rect2(25, plank_y, 610, 2), _color_with_alpha(Color("#68462b"), 0.72))
+		var offset: float = 38.0 if row % 2 == 0 else 0.0
+		for seam in range(8):
+			var seam_x: float = 35.0 + float(seam) * 82.0 + offset
+			if seam_x < 634.0:
+				draw_rect(Rect2(seam_x, plank_y + 3, 2, 16), _color_with_alpha(Color("#76502f"), 0.68))
+		draw_rect(Rect2(50.0 + float(row % 3) * 18.0, plank_y + 6.0, 16, 2), _color_with_alpha(Color("#d2a873"), 0.48))
+		draw_rect(Rect2(418.0 + float(row % 2) * 24.0, plank_y + 12.0, 22, 2), _color_with_alpha(Color("#704a2d"), 0.42))
 
-func _draw_tree(cx: float, top_y: float, is_night: bool) -> void:
-	draw_rect(Rect2(cx - 6, top_y + 44, 12, 42), Color("#5c3b24") if is_night else Color("#754c2e"))
-	draw_rect(Rect2(cx - 20, top_y + 18, 40, 30), Color("#3b5c3c") if is_night else Color("#5d8a54"))
-	draw_rect(Rect2(cx - 14, top_y, 28, 22), Color("#496e49") if is_night else Color("#73a368"))
+	draw_rect(Rect2(544, 374, 78, 70), Color("#67432a"))
+	draw_rect(Rect2(550, 380, 66, 58), Color("#b64f3c"))
+	for stripe in range(5):
+		var stripe_x: float = 554.0 + float(stripe) * 13.0
+		var stripe_col: Color = Color("#ead4a6") if stripe % 2 == 0 else Color("#a74837")
+		draw_rect(Rect2(stripe_x, 382, 7, 54), stripe_col)
+	draw_rect(Rect2(550, 380, 66, 4), Color("#e7cd99"))
+	draw_rect(Rect2(550, 434, 66, 4), Color("#e7cd99"))
+
+func _draw_shop_lighting() -> void:
+	for lamp_x in [142.0, 326.0, 510.0]:
+		draw_rect(Rect2(lamp_x - 2.0, 24, 4, 36), Color("#5a3922"))
+		draw_rect(Rect2(lamp_x - 12.0, 58, 24, 5), Color("#694326"))
+		draw_rect(Rect2(lamp_x - 9.0, 54, 18, 7), Color("#c48d43"))
+		draw_rect(Rect2(lamp_x - 5.0, 51, 10, 3), Color("#f1cf75"))
+		draw_rect(Rect2(lamp_x - 18.0, 66, 36, 2), _color_with_alpha(Color("#f5d686"), 0.16))
+		draw_rect(Rect2(lamp_x - 26.0, 70, 52, 2), _color_with_alpha(Color("#f5d686"), 0.09))
+		draw_rect(Rect2(lamp_x - 34.0, 74, 68, 2), _color_with_alpha(Color("#f5d686"), 0.05))
+
+func _draw_entrance(is_night: bool) -> void:
+	draw_rect(Rect2(572, 194, 54, 174), Color("#4b301e"))
+	draw_rect(Rect2(578, 200, 42, 162), Color("#7a4c2b"))
+	draw_rect(Rect2(584, 206, 30, 78), Color("#8db1ad") if not is_night else Color("#ddbd78"))
+	draw_rect(Rect2(588, 210, 22, 68), Color("#b6d0bc") if not is_night else Color("#f0d993"))
+	draw_rect(Rect2(595, 206, 4, 78), Color("#684228"))
+	draw_rect(Rect2(584, 284, 30, 72), Color("#9c6337"))
+	draw_rect(Rect2(590, 290, 18, 60), Color("#b77c48"))
+	draw_rect(Rect2(582, 282, 34, 5), Color("#50321f"))
+	draw_rect(Rect2(606, 311, 3, 8), Color("#e6bc61"))
+	draw_rect(Rect2(576, 358, 48, 8), Color("#51321f"))
+	draw_rect(Rect2(580, 360, 40, 4), Color("#d4a563"))
 
 func _draw_price_tag(x: float, y: float) -> void:
-	draw_rect(Rect2(x, y, 12, 6), Color("#fff8e6"))
-	draw_rect(Rect2(x + 2, y + 2, 8, 2), Color("#8a5834"))
+	draw_rect(Rect2(x - 1, y - 1, 16, 10), Color("#654228"))
+	draw_rect(Rect2(x, y, 14, 8), Color("#f1dfb8"))
+	draw_rect(Rect2(x + 3, y + 2, 8, 2), Color("#8a5834"))
+
+func _color_with_alpha(color: Color, alpha: float) -> Color:
+	color.a = alpha
+	return color
 
 func _draw_bread_crate(x: float, y: float) -> void:
-	draw_rect(Rect2(x, y, 54, 52), Color("#6e4427"))
-	draw_rect(Rect2(x + 3, y + 3, 48, 46), Color("#b57b45"))
-	draw_line(Vector2(x + 3, y + 18), Vector2(x + 51, y + 18), Color("#6e4427"), 2.0)
-	draw_line(Vector2(x + 3, y + 34), Vector2(x + 51, y + 34), Color("#6e4427"), 2.0)
-	_draw_price_tag(x + 21, y + 6)
+	draw_rect(Rect2(x + 3, y + 6, 62, 46), _color_with_alpha(Color("#47301e"), 0.48))
+	draw_rect(Rect2(x, y, 62, 48), Color("#59391f"))
+	draw_rect(Rect2(x + 4, y + 4, 54, 40), Color("#ba864e"))
+	draw_rect(Rect2(x + 4, y + 4, 54, 5), Color("#d9a968"))
+	draw_rect(Rect2(x + 4, y + 16, 54, 4), Color("#704727"))
+	draw_rect(Rect2(x + 4, y + 29, 54, 4), Color("#704727"))
+	draw_rect(Rect2(x + 4, y + 41, 54, 4), Color("#704727"))
+	for slat_x in [x + 8.0, x + 24.0, x + 40.0, x + 54.0]:
+		draw_rect(Rect2(slat_x, y + 4, 3, 40), Color("#d09a5a"))
+	_draw_price_tag(x + 39, y + 6)
 
 	var ratio: float = economy.get_station_stock_ratio("bread_crate") if economy != null else 1.0
 	var count: int = int(ceil(ratio * 3.0))
@@ -331,46 +356,55 @@ func _draw_bread_crate(x: float, y: float) -> void:
 	for i in range(count):
 		var tex: Texture2D = _textures.get(icons[i % icons.size()])
 		if tex != null:
-			draw_texture_rect(tex, Rect2(x + 3.0 + float(i) * 16.0, y - 10.0, 18, 18), false)
+			draw_texture_rect(tex, Rect2(x + 4.0 + float(i) * 18.0, y - 14.0, 20, 20), false)
 
 func _draw_wooden_shelf(x: float, y: float) -> void:
-	draw_rect(Rect2(x, y, 92, 102), Color("#6e4427"))
-	draw_rect(Rect2(x + 4, y + 4, 84, 94), Color("#9c6638"))
+	draw_rect(Rect2(x + 4, y + 8, 72, 104), _color_with_alpha(Color("#3d291b"), 0.48))
+	draw_rect(Rect2(x, y, 72, 106), Color("#50331e"))
+	draw_rect(Rect2(x + 5, y + 5, 62, 96), Color("#a56d3c"))
+	draw_rect(Rect2(x + 7, y + 7, 58, 5), Color("#d7a464"))
+	draw_rect(Rect2(x + 8, y + 14, 56, 84), Color("#704728"))
+	draw_rect(Rect2(x + 10, y + 14, 4, 82), Color("#cf9959"))
+	draw_rect(Rect2(x + 58, y + 14, 4, 82), Color("#cf9959"))
 	for row in range(3):
-		var sy: float = y + 30.0 + float(row) * 31.0
-		draw_rect(Rect2(x + 3, sy, 86, 5), Color("#d9a86c"))
-		_draw_price_tag(x + 38, sy + 1)
+		var sy: float = y + 32.0 + float(row) * 30.0
+		draw_rect(Rect2(x + 8, sy, 56, 6), Color("#59391f"))
+		draw_rect(Rect2(x + 8, sy, 56, 3), Color("#d9a86c"))
+		_draw_price_tag(x + 47, sy + 2)
 
 	if economy == null:
 		return
-	_draw_product_row_on_shelf("milk", x + 8.0, y + 8.0, 3)
-	_draw_product_row_on_shelf("eggs", x + 8.0, y + 39.0, 3)
+	_draw_product_row_on_shelf("milk", x + 17.0, y + 11.0, 2)
+	_draw_product_row_on_shelf("eggs", x + 17.0, y + 41.0, 2)
 	var tarhana: Dictionary = economy.get_product_by_id("tarhana")
 	if not tarhana.is_empty() and economy.is_product_unlocked(tarhana):
-		_draw_product_row_on_shelf("tarhana", x + 8.0, y + 70.0, 3)
+		_draw_product_row_on_shelf("tarhana", x + 17.0, y + 71.0, 2)
 
 func _draw_grocery_rack(x: float, y: float, unlocked: bool) -> void:
-	draw_rect(Rect2(x, y, 92, 102), Color("#5c3822"))
-	draw_rect(Rect2(x + 4, y + 4, 84, 94), Color("#855530") if unlocked else Color("#6e533c"))
+	draw_rect(Rect2(x + 4, y + 8, 96, 104), _color_with_alpha(Color("#3d291b"), 0.48))
+	draw_rect(Rect2(x, y, 96, 106), Color("#4b301d"))
+	draw_rect(Rect2(x + 5, y + 5, 86, 96), Color("#93633b") if unlocked else Color("#6e533c"))
+	draw_rect(Rect2(x + 8, y + 8, 80, 4), Color("#d1a063"))
 	if not unlocked:
 		var font: Font = ThemeDB.fallback_font
-		var lbl: String = "Erzak Sv.10"
+		var lbl: String = "ERZAK · SV.10"
 		var sz: Vector2 = font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
-		draw_string(font, Vector2(x + 46.0 - sz.x * 0.5, y + 54.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#e6d2b5"))
+		draw_string(font, Vector2(x + 48.0 - sz.x * 0.5, y + 56.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#f0d7a8"))
 		return
 
 	for row in range(3):
-		var sy: float = y + 30.0 + float(row) * 31.0
-		draw_rect(Rect2(x + 3, sy, 86, 5), Color("#d9a86c"))
-		_draw_price_tag(x + 38, sy + 1)
+		var sy: float = y + 32.0 + float(row) * 30.0
+		draw_rect(Rect2(x + 8, sy, 80, 6), Color("#59391f"))
+		draw_rect(Rect2(x + 8, sy, 80, 3), Color("#d9a86c"))
+		_draw_price_tag(x + 69, sy + 2)
 
-	_draw_product_row_on_shelf("tea", x + 8.0, y + 8.0, 3)
+	_draw_product_row_on_shelf("tea", x + 17.0, y + 11.0, 2)
 	var coffee: Dictionary = economy.get_product_by_id("coffee")
 	if not coffee.is_empty() and economy.is_product_unlocked(coffee):
-		_draw_product_row_on_shelf("coffee", x + 8.0, y + 39.0, 3)
+		_draw_product_row_on_shelf("coffee", x + 17.0, y + 41.0, 2)
 	var honey: Dictionary = economy.get_product_by_id("honey")
 	if not honey.is_empty() and economy.is_product_unlocked(honey):
-		_draw_product_row_on_shelf("honey", x + 8.0, y + 70.0, 3)
+		_draw_product_row_on_shelf("honey", x + 17.0, y + 71.0, 2)
 
 func _draw_product_row_on_shelf(pid: String, start_x: float, top_y: float, max_icons: int) -> void:
 	var prod: Dictionary = economy.get_product_by_id(pid)
@@ -386,18 +420,24 @@ func _draw_product_row_on_shelf(pid: String, start_x: float, top_y: float, max_i
 		draw_texture_rect(tex, Rect2(start_x + float(i) * 26.0, top_y, 20, 20), false)
 
 func _draw_glass_cooler(x: float, y: float, unlocked: bool) -> void:
-	draw_rect(Rect2(x, y, 60, 126), Color("#46595e"))
-	draw_rect(Rect2(x + 4, y + 5, 52, 15), Color("#c94a38") if unlocked else Color("#6e7a7d"))
+	draw_rect(Rect2(x + 4, y + 7, 62, 128), _color_with_alpha(Color("#3f2d20"), 0.52))
+	draw_rect(Rect2(x, y, 60, 126), Color("#39494a"))
+	draw_rect(Rect2(x + 3, y + 3, 54, 120), Color("#a5a18a"))
+	draw_rect(Rect2(x + 6, y + 6, 48, 15), Color("#a83e31") if unlocked else Color("#6e7a7d"))
+	draw_rect(Rect2(x + 8, y + 8, 44, 3), Color("#df7860"))
+	draw_rect(Rect2(x + 8, y + 17, 44, 2), Color("#553529"))
 	if not unlocked:
 		draw_rect(Rect2(x + 6, y + 24, 48, 92), Color("#7d8b8e"))
 		var font: Font = ThemeDB.fallback_font
-		draw_string(font, Vector2(x + 14, y + 74), "Sv.2", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#e8ecec"))
+		draw_string(font, Vector2(x + 14, y + 74), "SV.2", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f1dfb8"))
 		return
 
-	draw_rect(Rect2(x + 6, y + 24, 48, 92), Color("#bfe8ec"))
-	draw_line(Vector2(x + 12, y + 30), Vector2(x + 22, y + 108), Color(1, 1, 1, 0.45), 3.0)
-	draw_rect(Rect2(x + 7, y + 54, 46, 3), Color("#637d82"))
-	draw_rect(Rect2(x + 7, y + 84, 46, 3), Color("#637d82"))
+	draw_rect(Rect2(x + 6, y + 24, 48, 92), Color("#9bc4c1"))
+	draw_rect(Rect2(x + 9, y + 27, 4, 84), _color_with_alpha(Color("#d5e1c8"), 0.62))
+	draw_rect(Rect2(x + 7, y + 54, 46, 4), Color("#506a6a"))
+	draw_rect(Rect2(x + 7, y + 84, 46, 4), Color("#506a6a"))
+	draw_rect(Rect2(x + 48, y + 30, 2, 80), _color_with_alpha(Color("#e8e3c9"), 0.7))
+	draw_rect(Rect2(x + 46, y + 64, 3, 12), Color("#d4b568"))
 
 	var ratio: float = economy.get_station_stock_ratio("glass_cooler") if economy != null else 1.0
 	var count: int = int(ceil(ratio * 4.0))
@@ -415,12 +455,17 @@ func _draw_glass_cooler(x: float, y: float, unlocked: bool) -> void:
 			draw_texture_rect(tex, Rect2(gx, gy, 19, 19), false)
 
 func _draw_produce_stand(x: float, y: float, unlocked: bool) -> void:
-	draw_rect(Rect2(x, y, 54, 56), Color("#6e4427"))
-	draw_rect(Rect2(x + 3, y + 3, 48, 50), Color("#a66e3d"))
-	_draw_price_tag(x + 21, y + 6)
+	draw_rect(Rect2(x + 3, y + 7, 62, 56), _color_with_alpha(Color("#47301e"), 0.45))
+	draw_rect(Rect2(x, y + 8, 58, 48), Color("#57391f"))
+	draw_rect(Rect2(x + 3, y + 11, 52, 40), Color("#ba864e"))
+	draw_rect(Rect2(x + 3, y + 11, 52, 5), Color("#d4a367"))
+	draw_rect(Rect2(x + 3, y + 38, 52, 4), Color("#704727"))
+	draw_rect(Rect2(x + 7, y + 45, 3, 10), Color("#d3a465"))
+	draw_rect(Rect2(x + 48, y + 45, 3, 10), Color("#d3a465"))
+	_draw_price_tag(x + 35, y + 4)
 	if not unlocked:
 		var font: Font = ThemeDB.fallback_font
-		draw_string(font, Vector2(x + 12, y + 36), "Sv.3", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#edd8b4"))
+		draw_string(font, Vector2(x + 13, y + 35), "SV.3", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f0d7a8"))
 		return
 	var ratio: float = economy.get_station_stock_ratio("produce_stand") if economy != null else 1.0
 	var count: int = int(ceil(ratio * 3.0))
@@ -432,15 +477,21 @@ func _draw_produce_stand(x: float, y: float, unlocked: bool) -> void:
 	for i in range(count):
 		var tex: Texture2D = _textures.get(icons[i])
 		if tex != null:
-			draw_texture_rect(tex, Rect2(x + 3.0 + float(i) * 16.0, y - 10.0, 18, 18), false)
+			draw_texture_rect(tex, Rect2(x + 2.0 + float(i) * 18.0, y - 1.0, 20, 20), false)
 
 func _draw_deli_counter(x: float, y: float, unlocked: bool) -> void:
-	draw_rect(Rect2(x, y + 18, 50, 52), Color("#6e4427"))
-	draw_rect(Rect2(x - 2, y + 13, 54, 7), Color("#d9a86c"))
-	_draw_price_tag(x + 19, y + 24)
+	draw_rect(Rect2(x + 2, y + 24, 52, 52), _color_with_alpha(Color("#49301e"), 0.46))
+	draw_rect(Rect2(x, y + 18, 52, 52), Color("#59391f"))
+	draw_rect(Rect2(x + 4, y + 23, 44, 42), Color("#a46d3b"))
+	draw_rect(Rect2(x - 3, y + 13, 58, 10), Color("#50351f"))
+	draw_rect(Rect2(x, y + 13, 52, 6), Color("#e0bd7d"))
+	draw_rect(Rect2(x + 4, y + 15, 44, 2), _color_with_alpha(Color("#fff0c8"), 0.72))
+	draw_rect(Rect2(x + 7, y + 25, 38, 21), Color("#a8c4b7"))
+	draw_rect(Rect2(x + 10, y + 28, 32, 15), Color("#d2ded0"))
+	_draw_price_tag(x + 20, y + 48)
 	if not unlocked:
 		var font: Font = ThemeDB.fallback_font
-		draw_string(font, Vector2(x + 10, y + 48), "Sv.4", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#edd8b4"))
+		draw_string(font, Vector2(x + 10, y + 58), "SV.4", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f0d7a8"))
 		return
 	var ratio: float = economy.get_station_stock_ratio("deli_counter") if economy != null else 1.0
 	var count: int = int(ceil(ratio * 2.0))
@@ -451,14 +502,16 @@ func _draw_deli_counter(x: float, y: float, unlocked: bool) -> void:
 	for i in range(count):
 		var tex: Texture2D = _textures.get(icons[i])
 		if tex != null:
-			draw_texture_rect(tex, Rect2(x + 5.0 + float(i) * 21.0, y - 5.0, 18, 18), false)
+			draw_texture_rect(tex, Rect2(x + 5.0 + float(i) * 22.0, y + 27.0, 19, 19), false)
 
 func _draw_nuts_corner(x: float, y: float, unlocked: bool) -> void:
-	draw_rect(Rect2(x, y, 44, 56), Color("#6e4427"))
-	draw_rect(Rect2(x + 3, y + 3, 38, 50), Color("#b57b45"))
+	draw_rect(Rect2(x + 3, y + 6, 48, 58), _color_with_alpha(Color("#49301e"), 0.42))
+	draw_rect(Rect2(x, y + 3, 48, 56), Color("#57391f"))
+	draw_rect(Rect2(x + 3, y + 6, 42, 48), Color("#b57b45"))
+	draw_rect(Rect2(x + 5, y + 8, 38, 5), Color("#d4a367"))
 	if not unlocked:
 		var font: Font = ThemeDB.fallback_font
-		draw_string(font, Vector2(x + 7, y + 36), "Sv.7", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#edd8b4"))
+		draw_string(font, Vector2(x + 7, y + 36), "SV.7", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#f0d7a8"))
 		return
 	var ratio: float = economy.get_station_stock_ratio("nuts_corner") if economy != null else 1.0
 	var count: int = int(ceil(ratio * 2.0))
@@ -469,14 +522,16 @@ func _draw_nuts_corner(x: float, y: float, unlocked: bool) -> void:
 	for i in range(count):
 		var tex: Texture2D = _textures.get(icons[i])
 		if tex != null:
-			draw_texture_rect(tex, Rect2(x + 3.0 + float(i) * 19.0, y - 10.0, 18, 18), false)
+			draw_texture_rect(tex, Rect2(x + 4.0 + float(i) * 22.0, y + 18.0, 20, 20), false)
 
 func _draw_hardware_corner(x: float, y: float, unlocked: bool) -> void:
-	draw_rect(Rect2(x, y + 8, 46, 56), Color("#5c3822"))
-	draw_rect(Rect2(x + 3, y + 11, 40, 50), Color("#8c5832"))
+	draw_rect(Rect2(x + 3, y + 12, 46, 58), _color_with_alpha(Color("#49301e"), 0.42))
+	draw_rect(Rect2(x, y + 8, 46, 56), Color("#50331e"))
+	draw_rect(Rect2(x + 3, y + 11, 40, 48), Color("#8c5832"))
+	draw_rect(Rect2(x + 6, y + 14, 34, 3), Color("#d0a063"))
 	if not unlocked:
 		var font: Font = ThemeDB.fallback_font
-		draw_string(font, Vector2(x + 5, y + 42), "Sv.15", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#edd8b4"))
+		draw_string(font, Vector2(x + 5, y + 42), "SV.15", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#f0d7a8"))
 		return
 	var ratio: float = economy.get_station_stock_ratio("hardware_corner") if economy != null else 1.0
 	var count: int = int(ceil(ratio * 2.0))
@@ -487,34 +542,41 @@ func _draw_hardware_corner(x: float, y: float, unlocked: bool) -> void:
 	for i in range(count):
 		var tex: Texture2D = _textures.get(icons[i])
 		if tex != null:
-			draw_texture_rect(tex, Rect2(x + 4.0 + float(i) * 19.0, y - 6.0, 18, 18), false)
+			draw_texture_rect(tex, Rect2(x + 5.0 + float(i) * 20.0, y + 20.0, 18, 20), false)
 
 func _draw_main_counter_and_shopkeeper(x: float, y: float) -> void:
 	var keeper_tex: Texture2D = _textures.get("res://assets/sprites/characters/shopkeeper.png")
 	var bob: float = sin(_time_elapsed * 3.2) * 1.5
 	if keeper_tex != null:
-		draw_texture_rect(keeper_tex, Rect2(x + 28.0, y - 42.0 + bob, 36, 54), false)
+		draw_texture_rect(keeper_tex, Rect2(x + 29.0, y - 48.0 + bob, 36, 54), false)
 
-	draw_rect(Rect2(x, y + 10, 86, 68), Color("#6e4427"))
-	draw_rect(Rect2(x + 5, y + 16, 76, 56), Color("#a86e3e"))
-	draw_rect(Rect2(x - 4, y + 4, 94, 10), Color("#e0b277"))
+	draw_rect(Rect2(x + 2, y + 12, 84, 66), _color_with_alpha(Color("#49301e"), 0.5))
+	draw_rect(Rect2(x, y + 4, 82, 68), Color("#54361f"))
+	draw_rect(Rect2(x + 5, y + 10, 72, 56), Color("#a3683b"))
+	draw_rect(Rect2(x + 8, y + 14, 66, 4), Color("#cf9655"))
+	draw_rect(Rect2(x + 8, y + 58, 66, 5), Color("#694124"))
+	draw_rect(Rect2(x - 3, y, 88, 12), Color("#684326"))
+	draw_rect(Rect2(x - 2, y + 1, 86, 6), Color("#e0b277"))
+	draw_rect(Rect2(x + 5, y + 7, 72, 3), Color("#f0d29a"))
 
-	draw_rect(Rect2(x + 10, y - 20, 32, 24), Color("#46594c"))
-	draw_rect(Rect2(x + 14, y - 16, 24, 11), Color("#a9c7b0"))
-	draw_rect(Rect2(x + 8, y - 2, 36, 6), Color("#d4b46a"))
+	draw_rect(Rect2(x + 11, y - 18, 32, 20), Color("#3d493e"))
+	draw_rect(Rect2(x + 14, y - 15, 26, 13), Color("#b9d1c2"))
+	draw_rect(Rect2(x + 17, y - 12, 4, 7), Color("#e8f0db"))
+	draw_rect(Rect2(x + 9, y + 1, 36, 4), Color("#d4b46a"))
 
 	var tilt: float = sin(_time_elapsed * 2.4) * 1.5
-	draw_rect(Rect2(x + 54, y - 14, 4, 18), Color("#d9a94e"))
-	draw_line(Vector2(x + 46, y - 13 + tilt), Vector2(x + 66, y - 13 - tilt), Color("#d9a94e"), 2.0)
-	draw_rect(Rect2(x + 44, y - 9 + tilt, 7, 3), Color("#f2cf7e"))
-	draw_rect(Rect2(x + 61, y - 9 - tilt, 7, 3), Color("#f2cf7e"))
+	draw_rect(Rect2(x + 57, y - 15, 3, 20), Color("#d9a94e"))
+	draw_line(Vector2(x + 47, y - 14 + tilt), Vector2(x + 70, y - 14 - tilt), Color("#d9a94e"), 3.0)
+	draw_rect(Rect2(x + 44, y - 11 + tilt, 8, 4), Color("#f2cf7e"))
+	draw_rect(Rect2(x + 66, y - 11 - tilt, 8, 4), Color("#f2cf7e"))
 
-	draw_rect(Rect2(x + 68, y - 1, 14, 5), Color("#8c382b"))
-	draw_rect(Rect2(x + 69, y - 2, 12, 2), Color("#fff5db"))
+	draw_rect(Rect2(x + 62, y - 3, 15, 6), Color("#8c382b"))
+	draw_rect(Rect2(x + 63, y - 4, 13, 2), Color("#fff5db"))
 
 func _draw_customer_agent(c: CustomerAgent, font: Font) -> void:
 	var bob: float = absf(sin(c.walk_phase)) * 3.0
 	var draw_rect_area := Rect2(c.x - 18.0, c.y - 48.0 - bob, 36.0, 54.0)
+	draw_rect(Rect2(c.x - 12.0, c.y + 1.0, 24.0, 4.0), _color_with_alpha(Color("#30241b"), 0.55))
 	if c.texture != null:
 		if c.facing_left:
 			draw_texture_rect(c.texture, Rect2(c.x + 18.0, c.y - 48.0 - bob, -36.0, 54.0), false)

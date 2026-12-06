@@ -1,7 +1,10 @@
 extends Control
 
+const VILLAGE_MAP_SCENE: PackedScene = preload("res://scenes/village_map.tscn")
+
 var economy: EconomyManager
 var sound_manager: SoundManager
+var village_map: VillageMap
 var save_clock: float = 0.0
 var active_tab: int = 0
 var active_category: String = "all"
@@ -14,6 +17,7 @@ var next_unlock_label: Label
 var stats_label: Label
 var shop_progress_bar: ProgressBar
 var status_label: Label
+var map_return_button: Button
 var settings_button: Button
 var shop_scene: ShopScene
 
@@ -119,6 +123,11 @@ func _build_ui() -> void:
 	var title := _make_label("KÖY BAKKALI", 26, Color("#f6e5c1"), true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
+
+	map_return_button = _make_button("KÖY HARİTASI", 11, Color("#52734d"), Color("#b79255"), Color("#fff1c8"))
+	map_return_button.custom_minimum_size = Vector2(108, 36)
+	map_return_button.pressed.connect(_show_village_map)
+	header.add_child(map_return_button)
 
 	settings_button = _make_button("AYARLAR", 13, Color("#68472d"), Color("#c59b58"), Color("#fff1cc"))
 	settings_button.custom_minimum_size = Vector2(104, 36)
@@ -230,6 +239,12 @@ func _build_ui() -> void:
 			staff_list_box = vbox
 		else:
 			village_list_box = vbox
+
+	village_map = VILLAGE_MAP_SCENE.instantiate() as VillageMap
+	village_map.business_selected.connect(_on_village_business_selected)
+	add_child(village_map)
+	root_margin.visible = false
+	map_return_button.visible = false
 
 	_build_offline_modal()
 	_build_settings_modal()
@@ -396,6 +411,8 @@ func _refresh_ui() -> void:
 	if money_label == null:
 		return
 	money_label.text = "₺%s" % _fmt(economy.cash)
+	if village_map != null:
+		village_map.set_cash_text(money_label.text)
 	var star_suffix: String = "  ★%s" % economy.prestige_stars if economy.prestige_stars > 0 else ""
 	level_label.text = "DÜKKÂN SV. %s / %s%s" % [economy.shop_level, EconomyManager.MAX_SHOP_LEVEL, star_suffix]
 	next_unlock_label.text = GameCatalog.get_next_unlock_summary(economy.shop_level)
@@ -882,6 +899,20 @@ func _on_status_updated(msg: String) -> void:
 
 func _on_shop_upgraded(_new_lvl: int) -> void:
 	_refresh_ui()
+
+func _on_village_business_selected(business_id: String) -> void:
+	if business_id == "bakkal":
+		_show_shop_screen()
+
+func _show_village_map() -> void:
+	root_margin.visible = false
+	map_return_button.visible = false
+	village_map.visible = true
+
+func _show_shop_screen() -> void:
+	village_map.visible = false
+	root_margin.visible = true
+	map_return_button.visible = true
 
 func _clear_children(node: Node) -> void:
 	for child in node.get_children():

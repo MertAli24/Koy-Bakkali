@@ -1,0 +1,703 @@
+class_name EconomyManager
+extends RefCounted
+
+signal state_changed
+signal customer_spawn_requested(customer_def: Dictionary, product_def: Dictionary)
+signal sale_succeeded(product_id: String, product_name: String, amount: int, station_id: String, is_veresiye: bool)
+signal sale_missed(product_id: String, product_name: String, station_id: String)
+signal shop_upgraded(new_level: int)
+signal truck_delivery_triggered
+signal event_started(event_def: Dictionary)
+signal event_ended
+signal status_updated(message: String)
+
+const SAVE_PATH: String = "user://koy_bakkali_save.cfg"
+const OFFLINE_CAP_SECONDS: int = 8 * 60 * 60
+const MAX_SHOP_LEVEL: int = 20
+const MAX_PRODUCT_LEVEL: int = 15
+const BASE_SHOP_UPGRADE_COST: int = 250
+const PRESTIGE_MIN_SHOP_LEVEL: int = 15
+
+var cash: int = 360
+var lifetime_earnings: int = 360
+var shop_level: int = 1
+var total_sales: int = 0
+var missed_sales: int = 0
+var veresiye_collected: int = 0
+var quests_completed: int = 0
+var prestige_stars: int = 0
+var muted: bool = false
+var music_muted: bool = false
+
+var products: Array[Dictionary] = []
+var staff_levels: Dictionary = {
+	"apprentice": 0,
+	"cashier": 0,
+	"driver": 0
+}
+var veresiye_entries: Array[Dictionary] = []
+var unlocked_achievements: Dictionary = {}
+var active_quest: Dictionary = {}
+
+var active_event: Dictionary = {}
+var event_time_left: float = 0.0
+var _event_cooldown: float = 32.0
+
+var day_time: float = 0.18
+var _spawn_clock: float = 1.2
+var _apprentice_clock: float = 2.0
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+func _init() -> void:
+	_rng.randomize()
+	products = GameCatalog.create_initial_products()
+	_generate_new_quest()
+
+func tick(delta: float, active_customer_count: int) -> void:
+	day_time = fmod(day_time + delta / 180.0, 1.0)
+
+	if not active_event.is_empty():
+		event_time_left -= delta
+		if event_time_left <= 0.0:
+			active_event = {}
+			event_time_left = 0.0
+			_event_cooldown = _rng.randf_range(42.0, 68.0)
+			event_ended.emit()
+			status_updated.emit("Köy etkinliği sona erdi, dükkan normal temposuna döndü.")
+			state_changed.emit()
+	else:
+		_event_cooldown -= delta
+		if _event_cooldown <= 0.0 and shop_level >= 2:
+			_trigger_random_event()
+
+	var any_veresiye_changed: bool = false
+	for entry in veresiye_entries:
+		if float(entry["remaining"]) > 0.0:
+			entry["remaining"] = maxf(0.0, float(entry["remaining"]) - delta)
+			if float(entry["remaining"]) <= 0.0:
+				any_veresiye_changed = true
+	if any_veresiye_changed:
+		state_changed.emit()
+
+	var app_lvl: int = int(staff_levels.get("apprentice", 0))
+	if app_lvl > 0:
+		var check_interval: float = maxf(1.2, 4.5 - float(app_lvl) * 0.3)
+		_apprentice_clock += delta
+		if _apprentice_clock >= check_interval:
+			_apprentice_clock = 0.0
+			_run_apprentice_auto_restock()
+
+	var interval: float = get_customer_spawn_interval()
+	_spawn_clock += delta
+	if _spawn_clock >= interval:
+		_spawn_clock -= interval
+		if active_customer_count < get_max_concurrent_customers():
+			_dispatch_next_customer()
+
+func _trigger_random_event() -> void:
+	var ev: Dictionary = GameCatalog.EVENT_DEFS[_rng.randi_range(0, GameCatalog.EVENT_DEFS.size() - 1)]
+	active_event = ev.duplicate(true)
+	event_time_left = float(ev["duration"])
+	event_started.emit(active_event)
+	status_updated.emit("%s — %s" % [ev["title"], ev["desc"]])
+	state_changed.emit()
+
+func _run_apprentice_auto_restock() -> void:
+	for i in range(products.size()):
+		var prod: Dictionary = products[i]
+		if not is_product_unlocked(prod):
+			continue
+		var cap: int = GameCatalog.get_product_capacity(prod)
+		var stock: int = int(prod["stock"])
+		if float(stock) <= float(cap) * 0.25:
+			var cost: int = get_discounted_restock_cost(prod)
+			if cash >= cost:
+				cash -= cost
+				var added: int = mini(int(prod["pack_size"]), cap - stock)
+				prod["stock"] = stock + added
+				status_updated.emit("Çırak Ali azalan %s rafını otomatik doldurdu!" % prod["name"])
+				state_changed.emit()
+				break
+
+func get_customer_spawn_interval() -> float:
+	var base_iv: float = maxf(1.7, 5.8 * pow(0.91, float(shop_level - 1)))
+	if not active_event.is_empty():
+		base_iv *= float(active_event.get("spawn_mult", 1.0))
+	return maxf(1.0, base_iv)
+
+func get_max_concurrent_customers() -> int:
+	var base_max: int = mini(6, 2 + int(shop_level / 3))
+	if not active_event.is_empty() and str(active_event.get("id", "")) == "friday_market":
+		base_max += 2
+	return base_max
+
+func get_cashier_pay_duration() -> float:
+	var c_lvl: int = int(staff_levels.get("cashier", 0))
+	return maxf(0.16, 0.48 - float(c_lvl) * 0.03)
+
+func get_restock_discount_ratio() -> float:
+	var d_lvl: int = int(staff_levels.get("driver", 0))
+	var ratio: float = float(d_lvl) * 0.03
+	if not active_event.is_empty():
+		var ev_mult: float = float(active_event.get("cost_mult", 1.0))
+		if ev_mult < 1.0:
+			ratio += (1.0 - ev_mult)
+	return clampf(ratio, 0.0, 0.50)
+
+func get_discounted_restock_cost(product: Dictionary) -> int:
+	var base_cost: int = GameCatalog.get_base_restock_cost(product)
+	var disc: float = get_restock_discount_ratio()
+	return maxi(1, int(round(float(base_cost) * (1.0 - disc))))
+
+func get_prestige_multiplier() -> float:
+	return 1.0 + float(prestige_stars) * 0.15
+
+func get_shop_upgrade_cost() -> int:
+	return int(round(float(BASE_SHOP_UPGRADE_COST) * pow(1.78, float(shop_level - 1))))
+
+func is_max_shop_level() -> bool:
+	return shop_level >= MAX_SHOP_LEVEL
+
+func is_product_unlocked(product: Dictionary) -> bool:
+	return shop_level >= int(product["unlock_shop_level"])
+
+func get_unlocked_products() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for p in products:
+		if is_product_unlocked(p):
+			result.append(p)
+	return result
+
+func get_product_by_id(product_id: String) -> Dictionary:
+	for p in products:
+		if str(p["id"]) == product_id:
+			return p
+	return {}
+
+func get_station_stock_ratio(station_id: String) -> float:
+	var total_stock: int = 0
+	var total_cap: int = 0
+	for p in products:
+		if str(p["station"]) == station_id and is_product_unlocked(p):
+			total_stock += int(p["stock"])
+			total_cap += GameCatalog.get_product_capacity(p)
+	if total_cap <= 0:
+		return 0.0
+	return clampf(float(total_stock) / float(total_cap), 0.0, 1.0)
+
+func has_any_empty_unlocked_shelf() -> bool:
+	for p in products:
+		if is_product_unlocked(p) and int(p["stock"]) <= 0:
+			return true
+	return false
+
+func has_ready_veresiye() -> bool:
+	for e in veresiye_entries:
+		if float(e["remaining"]) <= 0.0:
+			return true
+	return false
+
+func _dispatch_next_customer() -> void:
+	var unlocked_customers: Array[Dictionary] = []
+	for c in GameCatalog.CUSTOMER_TYPES:
+		if shop_level >= int(c["unlock_shop_level"]):
+			unlocked_customers.append(c)
+	if unlocked_customers.is_empty():
+		return
+
+	var customer_def: Dictionary = unlocked_customers[_rng.randi_range(0, unlocked_customers.size() - 1)]
+	if not active_event.is_empty() and str(active_event.get("id", "")) == "school_out":
+		for c in unlocked_customers:
+			if str(c["id"]) in ["student", "kid"] and _rng.randf() < 0.65:
+				customer_def = c
+				break
+
+	var prefs: Array = customer_def["preferences"]
+	var valid_products: Array[Dictionary] = []
+	for pref_id in prefs:
+		var prod: Dictionary = get_product_by_id(str(pref_id))
+		if not prod.is_empty() and is_product_unlocked(prod):
+			valid_products.append(prod)
+
+	if valid_products.is_empty():
+		valid_products = get_unlocked_products()
+	if valid_products.is_empty():
+		return
+
+	var chosen_product: Dictionary = valid_products[_rng.randi_range(0, valid_products.size() - 1)]
+	customer_spawn_requested.emit(customer_def, chosen_product)
+
+func try_fulfill_shelf_pickup(product_id: String) -> bool:
+	var prod: Dictionary = get_product_by_id(product_id)
+	if prod.is_empty():
+		return false
+	var prod_name: String = str(prod["name"])
+	var station_id: String = str(prod["station"])
+	if int(prod["stock"]) > 0:
+		prod["stock"] = int(prod["stock"]) - 1
+		state_changed.emit()
+		return true
+	else:
+		missed_sales += 1
+		status_updated.emit("Müşteri %s bulamadı! Toptancıdan sipariş ver." % prod_name)
+		sale_missed.emit(product_id, prod_name, station_id)
+		state_changed.emit()
+		return false
+
+func complete_counter_payment(product_id: String, customer_def: Dictionary = {}) -> void:
+	var prod: Dictionary = get_product_by_id(product_id)
+	if prod.is_empty():
+		return
+	var base_p: float = float(GameCatalog.get_product_price(prod))
+	var tip_mult: float = float(customer_def.get("tip_mult", 1.0))
+	var cashier_bonus: float = 1.0 + float(staff_levels.get("cashier", 0)) * 0.04
+	var event_mult: float = float(active_event.get("price_mult", 1.0)) if not active_event.is_empty() else 1.0
+	var prestige_mult: float = get_prestige_multiplier()
+
+	var final_amount: int = maxi(1, int(round(base_p * tip_mult * cashier_bonus * event_mult * prestige_mult)))
+	var prod_name: String = str(prod["name"])
+	var station_id: String = str(prod["station"])
+	var cust_name: String = str(customer_def.get("name", "Köylü"))
+
+	total_sales += 1
+	_advance_quest("sales", 1)
+	_advance_quest("product:" + product_id, 1)
+
+	if shop_level >= 2 and veresiye_entries.size() < 8 and _rng.randf() < 0.16:
+		var veresiye_total: int = int(round(float(final_amount) * 1.30))
+		veresiye_entries.append({
+			"customer": cust_name,
+			"product": prod_name,
+			"amount": veresiye_total,
+			"remaining": _rng.randf_range(35.0, 65.0)
+		})
+		status_updated.emit("%s %s aldı ve veresiye yazdırdı (₺%s)." % [cust_name, prod_name, veresiye_total])
+		sale_succeeded.emit(product_id, prod_name, veresiye_total, station_id, true)
+	else:
+		cash += final_amount
+		lifetime_earnings += final_amount
+		_advance_quest("earn", final_amount)
+		status_updated.emit("%s satıldı! Kasaya +₺%s girdi." % [prod_name, final_amount])
+		sale_succeeded.emit(product_id, prod_name, final_amount, station_id, false)
+
+	_check_achievements()
+	state_changed.emit()
+
+func collect_veresiye(index: int) -> bool:
+	if index < 0 or index >= veresiye_entries.size():
+		return false
+	var entry: Dictionary = veresiye_entries[index]
+	if float(entry["remaining"]) > 0.0:
+		return false
+	var amount: int = int(entry["amount"])
+	cash += amount
+	lifetime_earnings += amount
+	veresiye_collected += 1
+	_advance_quest("earn", amount)
+	veresiye_entries.remove_at(index)
+	status_updated.emit("%s veresiye borcunu ödedi: +₺%s!" % [entry["customer"], amount])
+	_check_achievements()
+	state_changed.emit()
+	return true
+
+func collect_all_ready_veresiye() -> int:
+	var total_got: int = 0
+	for i in range(veresiye_entries.size() - 1, -1, -1):
+		if float(veresiye_entries[i]["remaining"]) <= 0.0:
+			var amt: int = int(veresiye_entries[i]["amount"])
+			total_got += amt
+			veresiye_collected += 1
+			veresiye_entries.remove_at(i)
+	if total_got > 0:
+		cash += total_got
+		lifetime_earnings += total_got
+		_advance_quest("earn", total_got)
+		status_updated.emit("Vadesi dolan tüm veresiyeler tahsil edildi: +₺%s!" % total_got)
+		_check_achievements()
+		state_changed.emit()
+	return total_got
+
+func restock_product(index: int) -> bool:
+	if index < 0 or index >= products.size():
+		return false
+	var prod: Dictionary = products[index]
+	if not is_product_unlocked(prod):
+		return false
+	var cap: int = GameCatalog.get_product_capacity(prod)
+	var current_stock: int = int(prod["stock"])
+	if current_stock >= cap:
+		status_updated.emit("%s rafı zaten tamamen dolu." % prod["name"])
+		return false
+	var cost: int = get_discounted_restock_cost(prod)
+	if cash < cost:
+		status_updated.emit("Sipariş için ₺%s gerekiyor." % cost)
+		return false
+
+	cash -= cost
+	var added: int = mini(int(prod["pack_size"]), cap - current_stock)
+	prod["stock"] = current_stock + added
+	_advance_quest("restock", 1)
+	truck_delivery_triggered.emit()
+	status_updated.emit("Toptancıdan %s adet %s geldi." % [added, prod["name"]])
+	state_changed.emit()
+	return true
+
+func restock_product_full(index: int) -> int:
+	if index < 0 or index >= products.size():
+		return 0
+	var prod: Dictionary = products[index]
+	if not is_product_unlocked(prod):
+		return 0
+	var packs_bought: int = 0
+	var cap: int = GameCatalog.get_product_capacity(prod)
+	var cost: int = get_discounted_restock_cost(prod)
+	while int(prod["stock"]) < cap and cash >= cost:
+		cash -= cost
+		var added: int = mini(int(prod["pack_size"]), cap - int(prod["stock"]))
+		prod["stock"] = int(prod["stock"]) + added
+		packs_bought += 1
+		_advance_quest("restock", 1)
+	if packs_bought > 0:
+		truck_delivery_triggered.emit()
+		status_updated.emit("%s rafı tamamen dolduruldu!" % prod["name"])
+		state_changed.emit()
+	return packs_bought
+
+func restock_all_affordable() -> int:
+	var count: int = 0
+	for i in range(products.size()):
+		var prod: Dictionary = products[i]
+		if not is_product_unlocked(prod):
+			continue
+		var cap: int = GameCatalog.get_product_capacity(prod)
+		if int(prod["stock"]) < cap and cash >= get_discounted_restock_cost(prod):
+			if restock_product(i):
+				count += 1
+	if count > 0:
+		status_updated.emit("%s ürünün stoğu yenilendi!" % count)
+	return count
+
+func upgrade_product_shelf(index: int) -> bool:
+	if index < 0 or index >= products.size():
+		return false
+	var prod: Dictionary = products[index]
+	if not is_product_unlocked(prod):
+		return false
+	var lvl: int = int(prod.get("level", 1))
+	if lvl >= MAX_PRODUCT_LEVEL:
+		return false
+	var cost: int = GameCatalog.get_product_upgrade_cost(prod)
+	if cash < cost:
+		status_updated.emit("Reyon geliştirme için ₺%s gerekiyor." % cost)
+		return false
+
+	cash -= cost
+	prod["level"] = lvl + 1
+	status_updated.emit("%s reyonu Sv.%s oldu! Kapasite ve kâr arttı." % [prod["name"], prod["level"]])
+	state_changed.emit()
+	return true
+
+func upgrade_staff(staff_id: String) -> bool:
+	var def: Dictionary = {}
+	for s in GameCatalog.STAFF_DEFS:
+		if str(s["id"]) == staff_id:
+			def = s
+			break
+	if def.is_empty():
+		return false
+	if shop_level < int(def["unlock_shop_level"]):
+		return false
+	var cur_lvl: int = int(staff_levels.get(staff_id, 0))
+	if cur_lvl >= int(def["max_level"]):
+		return false
+	var cost: int = GameCatalog.get_staff_upgrade_cost(def, cur_lvl)
+	if cash < cost:
+		status_updated.emit("%s için ₺%s gerekiyor." % [def["name"], cost])
+		return false
+
+	cash -= cost
+	staff_levels[staff_id] = cur_lvl + 1
+	status_updated.emit("%s Sv.%s seviyesine yükseldi!" % [def["name"], cur_lvl + 1])
+	_check_achievements()
+	state_changed.emit()
+	return true
+
+func upgrade_shop() -> bool:
+	if is_max_shop_level():
+		return false
+	var cost: int = get_shop_upgrade_cost()
+	if cash < cost:
+		status_updated.emit("Dükkân büyütme için ₺%s gerekiyor." % cost)
+		return false
+
+	cash -= cost
+	shop_level += 1
+	for prod in products:
+		if int(prod["unlock_shop_level"]) == shop_level:
+			prod["stock"] = int(prod["pack_size"]) * 2
+	status_updated.emit("Dükkân Sv.%s oldu! Yeni ürünler ve müşteriler açıldı." % shop_level)
+	_check_achievements()
+	shop_upgraded.emit(shop_level)
+	state_changed.emit()
+	return true
+
+func _generate_new_quest() -> void:
+	var q_type: int = _rng.randi_range(0, 2)
+	var scale_factor: float = pow(1.32, float(shop_level - 1))
+	if q_type == 0:
+		var target_sales: int = maxi(5, 6 + shop_level * 2)
+		var reward: int = int(round(140.0 * scale_factor))
+		active_quest = {
+			"type": "sales",
+			"title": "%s Müşteriye Satış Yap" % target_sales,
+			"progress": 0,
+			"target": target_sales,
+			"reward": reward
+		}
+	elif q_type == 1:
+		var target_earn: int = int(round(220.0 * scale_factor))
+		var reward: int = int(round(160.0 * scale_factor))
+		active_quest = {
+			"type": "earn",
+			"title": "Kasaya ₺%s Ciro Kazandır" % target_earn,
+			"progress": 0,
+			"target": target_earn,
+			"reward": reward
+		}
+	else:
+		var target_restock: int = maxi(2, 2 + int(shop_level / 4))
+		var reward: int = int(round(130.0 * scale_factor))
+		active_quest = {
+			"type": "restock",
+			"title": "Toptancıdan %s Paket Mal Al" % target_restock,
+			"progress": 0,
+			"target": target_restock,
+			"reward": reward
+		}
+
+func _advance_quest(event_type: String, amount: int) -> void:
+	if active_quest.is_empty():
+		return
+	if str(active_quest.get("type", "")) == event_type:
+		active_quest["progress"] = mini(int(active_quest["target"]), int(active_quest["progress"]) + amount)
+
+func claim_quest_reward() -> bool:
+	if active_quest.is_empty():
+		return false
+	if int(active_quest["progress"]) < int(active_quest["target"]):
+		return false
+	var reward: int = int(active_quest["reward"])
+	cash += reward
+	lifetime_earnings += reward
+	quests_completed += 1
+	status_updated.emit("Köy görevi tamamlandı! +₺%s ödül kazandın." % reward)
+	_generate_new_quest()
+	_check_achievements()
+	state_changed.emit()
+	return true
+
+func get_metric_value(metric: String) -> int:
+	match metric:
+		"total_sales":
+			return total_sales
+		"shop_level":
+			return shop_level
+		"veresiye_collected":
+			return veresiye_collected
+		"quests_completed":
+			return quests_completed
+		"prestige_stars":
+			return prestige_stars
+		"hired_staff_count":
+			var cnt: int = 0
+			for k in staff_levels.keys():
+				if int(staff_levels[k]) > 0:
+					cnt += 1
+			return cnt
+	return 0
+
+func _check_achievements() -> void:
+	for ach in GameCatalog.ACHIEVEMENT_DEFS:
+		var aid: String = str(ach["id"])
+		if unlocked_achievements.has(aid):
+			continue
+		var cur: int = get_metric_value(str(ach["metric"]))
+		if cur >= int(ach["target"]):
+			unlocked_achievements[aid] = true
+			var rew: int = int(ach["reward"])
+			cash += rew
+			lifetime_earnings += rew
+			status_updated.emit("BAŞARIM AÇILDI: %s (+₺%s)!" % [ach["name"], rew])
+
+func can_prestige() -> bool:
+	return shop_level >= PRESTIGE_MIN_SHOP_LEVEL
+
+func get_pending_prestige_stars() -> int:
+	if not can_prestige():
+		return 0
+	return 1 + int((shop_level - PRESTIGE_MIN_SHOP_LEVEL) / 2)
+
+func perform_prestige() -> bool:
+	if not can_prestige():
+		return false
+	var earned_stars: int = get_pending_prestige_stars()
+	prestige_stars += earned_stars
+	cash = 450 + prestige_stars * 150
+	shop_level = 1
+	products = GameCatalog.create_initial_products()
+	veresiye_entries.clear()
+	active_event = {}
+	event_time_left = 0.0
+	for k in staff_levels.keys():
+		staff_levels[k] = 0
+	_generate_new_quest()
+	_check_achievements()
+	status_updated.emit("Yeni köyde şube açıldı! +%s Kooperatif Yıldızı kazandın!" % earned_stars)
+	shop_upgraded.emit(shop_level)
+	state_changed.emit()
+	save_game()
+	return true
+
+func reset_all_progress() -> void:
+	cash = 360
+	lifetime_earnings = 360
+	shop_level = 1
+	total_sales = 0
+	missed_sales = 0
+	veresiye_collected = 0
+	quests_completed = 0
+	prestige_stars = 0
+	products = GameCatalog.create_initial_products()
+	staff_levels = {"apprentice": 0, "cashier": 0, "driver": 0}
+	veresiye_entries.clear()
+	unlocked_achievements.clear()
+	active_event = {}
+	event_time_left = 0.0
+	_generate_new_quest()
+	save_game()
+	status_updated.emit("Tüm oyun ilerlemesi sıfırlandı.")
+	shop_upgraded.emit(shop_level)
+	state_changed.emit()
+
+func load_game() -> int:
+	var now: int = int(Time.get_unix_time_from_system())
+	var config := ConfigFile.new()
+	if config.load(SAVE_PATH) != OK:
+		return now
+
+	cash = int(config.get_value("game", "cash", cash))
+	lifetime_earnings = int(config.get_value("game", "lifetime_earnings", cash))
+	shop_level = clampi(int(config.get_value("game", "shop_level", shop_level)), 1, MAX_SHOP_LEVEL)
+	total_sales = int(config.get_value("game", "total_sales", total_sales))
+	missed_sales = int(config.get_value("game", "missed_sales", missed_sales))
+	veresiye_collected = int(config.get_value("game", "veresiye_collected", 0))
+	quests_completed = int(config.get_value("game", "quests_completed", 0))
+	prestige_stars = int(config.get_value("game", "prestige_stars", 0))
+	muted = bool(config.get_value("settings", "muted", false))
+	music_muted = bool(config.get_value("settings", "music_muted", false))
+
+	for k in staff_levels.keys():
+		staff_levels[k] = clampi(int(config.get_value("staff", k, 0)), 0, 10)
+
+	for prod in products:
+		var pid: String = str(prod["id"])
+		prod["level"] = clampi(int(config.get_value("product_levels", pid, 1)), 1, MAX_PRODUCT_LEVEL)
+		var cap: int = GameCatalog.get_product_capacity(prod)
+		prod["stock"] = clampi(int(config.get_value("products", pid, prod["stock"])), 0, cap)
+
+	var saved_ach: Variant = config.get_value("achievements", "unlocked", {})
+	if saved_ach is Dictionary:
+		unlocked_achievements = saved_ach.duplicate(true)
+
+	var saved_ver: Variant = config.get_value("veresiye", "entries", [])
+	if saved_ver is Array:
+		veresiye_entries.clear()
+		for item in saved_ver:
+			if item is Dictionary:
+				veresiye_entries.append(item.duplicate(true))
+
+	var saved_q: Variant = config.get_value("quest", "active", {})
+	if saved_q is Dictionary and not saved_q.is_empty():
+		active_quest = saved_q.duplicate(true)
+
+	return int(config.get_value("game", "last_seen", now))
+
+func save_game() -> void:
+	var config := ConfigFile.new()
+	config.set_value("game", "cash", cash)
+	config.set_value("game", "lifetime_earnings", lifetime_earnings)
+	config.set_value("game", "shop_level", shop_level)
+	config.set_value("game", "total_sales", total_sales)
+	config.set_value("game", "missed_sales", missed_sales)
+	config.set_value("game", "veresiye_collected", veresiye_collected)
+	config.set_value("game", "quests_completed", quests_completed)
+	config.set_value("game", "prestige_stars", prestige_stars)
+	config.set_value("game", "last_seen", int(Time.get_unix_time_from_system()))
+	config.set_value("settings", "muted", muted)
+	config.set_value("settings", "music_muted", music_muted)
+
+	for k in staff_levels.keys():
+		config.set_value("staff", k, int(staff_levels[k]))
+
+	for prod in products:
+		var pid: String = str(prod["id"])
+		config.set_value("products", pid, int(prod["stock"]))
+		config.set_value("product_levels", pid, int(prod.get("level", 1)))
+
+	config.set_value("achievements", "unlocked", unlocked_achievements)
+	config.set_value("veresiye", "entries", veresiye_entries)
+	config.set_value("quest", "active", active_quest)
+
+	config.save(SAVE_PATH)
+
+func process_offline_progress(last_seen: int, now: int) -> Dictionary:
+	var away_seconds: int = clampi(now - last_seen, 0, OFFLINE_CAP_SECONDS)
+	if away_seconds < 60:
+		return {"earnings": 0, "sales": 0, "away_seconds": away_seconds}
+
+	for entry in veresiye_entries:
+		entry["remaining"] = maxf(0.0, float(entry["remaining"]) - float(away_seconds))
+
+	var avg_cycle: float = get_customer_spawn_interval() + 3.0
+	var potential_visits: int = int(floor(float(away_seconds) / avg_cycle))
+	var earnings: int = 0
+	var sales: int = 0
+	var has_apprentice: bool = int(staff_levels.get("apprentice", 0)) > 0
+	var prestige_mult: float = get_prestige_multiplier()
+
+	for _i in range(potential_visits):
+		if has_apprentice:
+			for p in products:
+				if is_product_unlocked(p):
+					var cap: int = GameCatalog.get_product_capacity(p)
+					if float(p["stock"]) <= float(cap) * 0.25:
+						var rcost: int = get_discounted_restock_cost(p)
+						if cash + earnings >= rcost:
+							earnings -= rcost
+							p["stock"] = mini(cap, int(p["stock"]) + int(p["pack_size"]))
+
+		var in_stock: Array[Dictionary] = []
+		for p in products:
+			if is_product_unlocked(p) and int(p["stock"]) > 0:
+				in_stock.append(p)
+		if in_stock.is_empty():
+			break
+		var chosen: Dictionary = in_stock[_rng.randi_range(0, in_stock.size() - 1)]
+		chosen["stock"] = int(chosen["stock"]) - 1
+		var gain: int = maxi(1, int(round(float(GameCatalog.get_product_price(chosen)) * prestige_mult)))
+		earnings += gain
+		sales += 1
+		total_sales += 1
+
+	cash += earnings
+	if earnings > 0:
+		lifetime_earnings += earnings
+	if sales > 0:
+		_check_achievements()
+		state_changed.emit()
+
+	return {
+		"earnings": earnings,
+		"sales": sales,
+		"away_seconds": away_seconds
+	}

@@ -2,13 +2,18 @@ extends Control
 
 const VILLAGE_MAP_SCENE: PackedScene = preload("res://scenes/village_map.tscn")
 const CAFE_SCENE: PackedScene = preload("res://scenes/cafe_interior.tscn")
+const BAKERY_SCENE: PackedScene = preload("res://scenes/bakery_interior.tscn")
 const CAFE_BUSINESS_ID: String = "koy_kahvesi"
+const BAKERY_BUSINESS_ID: String = "koy_firini"
 
 var economy: EconomyManager
 var sound_manager: SoundManager
 var village_map: VillageMap
 var save_clock: float = 0.0
 var business_ui_clock: float = 0.0
+var _application_in_background: bool = false
+var _background_started_at: int = 0
+var _tree_was_paused_before_background: bool = false
 var active_tab: int = 0
 var active_category: String = "all"
 var reset_confirm_step: bool = false
@@ -16,8 +21,10 @@ var stage_overlay: ColorRect
 var stage_title_label: Label
 var stage_body_label: Label
 var business_purchase_overlay: ColorRect
+var business_purchase_title_label: Label
 var business_purchase_body_label: Label
 var business_purchase_button: Button
+var pending_business_purchase_id: String = ""
 
 var root_margin: MarginContainer
 var money_label: Label
@@ -30,6 +37,7 @@ var map_return_button: Button
 var settings_button: Button
 var shop_scene: ShopScene
 var cafe_scene: CafeScene
+var bakery_scene: BakeryScene
 
 var tab_buttons: Array[Button] = []
 var tab_scrolls: Array[ScrollContainer] = []
@@ -65,6 +73,7 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_apply_safe_area)
 
 	shop_scene.bind(economy, sound_manager)
+	bakery_scene.bind(economy)
 	economy.state_changed.connect(_refresh_ui)
 	economy.status_updated.connect(_on_status_updated)
 	economy.shop_upgraded.connect(_on_shop_upgraded)
@@ -79,6 +88,9 @@ func _ready() -> void:
 		economy.save_game()
 
 func _process(delta: float) -> void:
+	if economy != null:
+		economy.tick_business_income(delta)
+		economy.advance_bakery_production(delta)
 	save_clock += delta
 	if save_clock >= 15.0:
 		save_clock = 0.0
@@ -87,17 +99,17 @@ func _process(delta: float) -> void:
 	if business_ui_clock >= 1.0:
 		business_ui_clock = 0.0
 		if village_map != null and village_map.visible:
-			_refresh_cafe_map_state()
+			_refresh_business_map_state()
 
 func _notification(what: int) -> void:
 	if economy == null:
 		return
-	if what in [
-		NOTIFICATION_WM_CLOSE_REQUEST,
-		NOTIFICATION_APPLICATION_PAUSED,
-		NOTIFICATION_APPLICATION_FOCUS_OUT
-	]:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		economy.save_game()
+	elif what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		_handle_application_backgrounded()
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		_handle_application_resumed()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		economy.save_game()
 		if stage_overlay != null and stage_overlay.visible:
@@ -110,10 +122,35 @@ func _notification(what: int) -> void:
 			offline_overlay.visible = false
 		elif business_purchase_overlay != null and business_purchase_overlay.visible:
 			business_purchase_overlay.visible = false
+		elif bakery_scene != null and bakery_scene.visible:
+			_show_village_map()
 		elif cafe_scene != null and cafe_scene.visible:
 			_show_village_map()
 		else:
 			get_tree().quit()
+
+func _handle_application_backgrounded() -> void:
+	if not _application_in_background:
+		_application_in_background = true
+		_background_started_at = int(Time.get_unix_time_from_system())
+		_tree_was_paused_before_background = get_tree().paused
+		get_tree().paused = true
+	economy.save_game()
+
+func _handle_application_resumed() -> void:
+	if not _application_in_background:
+		return
+
+	var now: int = int(Time.get_unix_time_from_system())
+	var offline_summary: Dictionary = economy.process_offline_progress(_background_started_at, now)
+	economy.save_game()
+
+	_application_in_background = false
+	_background_started_at = 0
+	get_tree().paused = _tree_was_paused_before_background
+	_refresh_ui()
+	if int(offline_summary["earnings"]) > 0 or int(offline_summary["business_income"]) > 0:
+		_show_offline_modal(offline_summary)
 
 func _apply_safe_area() -> void:
 	if root_margin == null:
@@ -241,8 +278,14 @@ func _build_ui() -> void:
 
 	cafe_scene = CAFE_SCENE.instantiate() as CafeScene
 	cafe_scene.return_to_village.connect(_show_village_map)
+	cafe_scene.stage_upgrade_requested.connect(_on_cafe_stage_upgrade_requested)
 	cafe_scene.visible = false
 	add_child(cafe_scene)
+	bakery_scene = BAKERY_SCENE.instantiate() as BakeryScene
+	bakery_scene.return_to_village.connect(_show_village_map)
+	bakery_scene.stage_upgrade_requested.connect(_on_bakery_stage_upgrade_requested)
+	bakery_scene.visible = false
+	add_child(bakery_scene)
 	root_margin.visible = false
 	map_return_button.visible = false
 
@@ -511,6 +554,7 @@ func _build_business_purchase_modal() -> void:
 	var title := _make_label("KÖY KAHVESİ", 23, Color("#4f331f"), true)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
+	business_purchase_title_label = title
 
 	business_purchase_body_label = _make_label("", 15, Color("#5e4631"))
 	business_purchase_body_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -532,7 +576,7 @@ func _build_business_purchase_modal() -> void:
 	business_purchase_button = _make_button("SATIN AL", 14, Color("#52734d"), Color("#3b5737"), Color("#fff8e8"))
 	business_purchase_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	business_purchase_button.custom_minimum_size = Vector2(0, 50)
-	business_purchase_button.pressed.connect(_purchase_village_cafe)
+	business_purchase_button.pressed.connect(_purchase_village_business)
 	actions.add_child(business_purchase_button)
 
 func _open_settings_modal() -> void:
@@ -567,17 +611,27 @@ func _show_offline_modal(summary: Dictionary) -> void:
 	var hrs: int = int(mins / 60)
 	var rem_m: int = mins % 60
 	var time_str: String = "%s saat %s dk" % [hrs, rem_m] if hrs > 0 else "%s dakika" % mins
-	var cafe_income: int = int(summary.get("business_income", 0))
-	var cafe_line: String = ""
-	if cafe_income > 0:
-		cafe_line = "\n\nKöy Kahvesi kasasında ayrıca ₺%s birikti; haritadan toplayabilirsin." % _fmt(cafe_income)
+	var business_lines: PackedStringArray = []
+	var business_income_by_id: Dictionary = summary.get("business_income_by_id", {})
+	for business_id_variant in business_income_by_id:
+		var business_id: String = str(business_id_variant)
+		var business_def: Dictionary = GameCatalog.BUSINESS_DEFS.get(business_id, {})
+		if business_def.is_empty():
+			continue
+		business_lines.append("\n%s kasasında ₺%s birikti; haritadan toplayabilirsin." % [
+			business_def["name"],
+			_fmt(int(business_income_by_id[business_id]))
+		])
+	var business_income_text: String = "".join(business_lines)
+	if business_income_text.is_empty() and int(summary.get("business_income", 0)) > 0:
+		business_income_text = "\nİşletme kasalarında ayrıca gelir birikti; haritadan toplayabilirsin."
 	offline_body_label.text = "Yokluğunda (%s) işletmelerin çalışmaya devam etti.
 
 Bakkal %s ürün sattı ve ₺%s kazandı.%s" % [
 		time_str,
 		summary["sales"],
 		_fmt(int(summary["earnings"])),
-		cafe_line
+		business_income_text
 	]
 	offline_overlay.visible = true
 
@@ -599,9 +653,16 @@ func _refresh_ui() -> void:
 	if village_map != null:
 		village_map.set_cash_text(money_label.text)
 		village_map.set_shop_level(economy.shop_level)
-		_refresh_cafe_map_state()
+		_refresh_business_map_state()
 	if cafe_scene != null:
 		cafe_scene.set_wallet_text(money_label.text)
+		cafe_scene.set_stage_info(
+			economy.get_cafe_stage_definition(),
+			"₺%s" % _fmt(economy.get_cafe_stage_upgrade_cost()),
+			economy.can_upgrade_cafe_stage()
+		)
+	if bakery_scene != null:
+		bakery_scene.refresh_from_economy(economy, money_label.text)
 	var star_suffix: String = "  ★%s" % economy.prestige_stars if economy.prestige_stars > 0 else ""
 	var stage_index: int = GameCatalog.get_shop_stage_index(economy.shop_level)
 	level_label.text = "AŞAMA %s  ·  SV. %s/%s%s" % [
@@ -1147,18 +1208,22 @@ func _on_village_business_selected(business_id: String) -> void:
 		_show_shop_screen()
 	elif business_id == CAFE_BUSINESS_ID and economy.is_business_owned(business_id):
 		_show_cafe_screen()
+	elif business_id == BAKERY_BUSINESS_ID and economy.is_business_owned(business_id):
+		_show_bakery_screen()
 
 func _show_village_map() -> void:
 	root_margin.visible = false
 	map_return_button.visible = false
 	cafe_scene.visible = false
+	bakery_scene.visible = false
 	village_map.set_shop_level(economy.shop_level)
-	_refresh_cafe_map_state()
+	_refresh_business_map_state()
 	village_map.visible = true
 
 func _show_shop_screen() -> void:
 	village_map.visible = false
 	cafe_scene.visible = false
+	bakery_scene.visible = false
 	root_margin.visible = true
 	map_return_button.visible = true
 
@@ -1166,34 +1231,69 @@ func _show_cafe_screen() -> void:
 	village_map.visible = false
 	root_margin.visible = false
 	map_return_button.visible = false
+	bakery_scene.visible = false
 	cafe_scene.set_wallet_text("₺%s" % _fmt(economy.cash))
 	cafe_scene.visible = true
 
-func _refresh_cafe_map_state() -> void:
+func _show_bakery_screen() -> void:
+	village_map.visible = false
+	root_margin.visible = false
+	map_return_button.visible = false
+	cafe_scene.visible = false
+	bakery_scene.refresh_from_economy(economy, "₺%s" % _fmt(economy.cash))
+	bakery_scene.visible = true
+
+func _on_cafe_stage_upgrade_requested() -> void:
+	if not economy.upgrade_cafe_stage():
+		return
+	cafe_scene.show_stage_upgrade_feedback(economy.get_cafe_stage_definition())
+	sound_manager.play("upgrade")
+	economy.save_game()
+
+func _on_bakery_stage_upgrade_requested() -> void:
+	if not economy.upgrade_bakery_stage():
+		return
+	bakery_scene.show_stage_upgrade_feedback(economy.get_bakery_stage_definition())
+	sound_manager.play("upgrade")
+	economy.save_game()
+
+func _refresh_business_map_state() -> void:
 	if village_map == null or economy == null:
 		return
 	village_map.set_cafe_state(
 		economy.shop_level,
 		economy.is_business_owned(CAFE_BUSINESS_ID),
-		economy.get_business_banked_cash(CAFE_BUSINESS_ID)
+		economy.get_business_banked_cash(CAFE_BUSINESS_ID),
+		economy.cafe_stage
+	)
+	village_map.set_bakery_state(
+		economy.is_business_owned(BAKERY_BUSINESS_ID),
+		economy.get_business_banked_cash(BAKERY_BUSINESS_ID),
+		economy.bakery_stage
 	)
 
 func _on_village_business_purchase_requested(business_id: String) -> void:
-	if business_id != CAFE_BUSINESS_ID:
+	var business_def: Dictionary = GameCatalog.BUSINESS_DEFS.get(business_id, {})
+	if business_def.is_empty():
 		return
+	pending_business_purchase_id = business_id
+	business_purchase_title_label.text = str(business_def["name"]).to_upper()
 	var cost: int = economy.get_business_purchase_cost(business_id)
-	var income_per_hour: int = int(GameCatalog.BUSINESS_DEFS[business_id]["income_per_hour"])
-	var bank_cap: int = income_per_hour * int(GameCatalog.BUSINESS_DEFS[business_id]["bank_cap_hours"])
+	var income_per_hour: int = int(business_def["income_per_hour"])
+	var bank_cap: int = income_per_hour * int(business_def["bank_cap_hours"])
 	var can_afford: bool = economy.cash >= cost
 	var affordability_text: String = (
 		"Bu satın alma için paran yeterli."
 		if can_afford
 		else "Cüzdanında ₺%s daha gerekiyor." % _fmt(cost - economy.cash)
 	)
-	business_purchase_body_label.text = (
-		"Satın alındığında Köy Kahvesi gelir üretmeye başlar.\n\n"
-		+ "Satın alma bedeli: ₺%s\nSaatlik birikim: ₺%s\nKasa sınırı: ₺%s (8 saat)\n\n%s"
-	) % [
+	var purchase_description: String = (
+		"Satın alındığında kahvehane geliri haritada birikir."
+		if business_id == CAFE_BUSINESS_ID
+		else "Satın alındığında ekmek üretip satabilir, ayrıca fırın kasasında gelir biriktirebilirsin."
+	)
+	business_purchase_body_label.text = "%s\n\nSatın alma bedeli: ₺%s\nSaatlik birikim: ₺%s\nKasa sınırı: ₺%s (8 saat)\n\n%s" % [
+		purchase_description,
 		_fmt(cost),
 		_fmt(income_per_hour),
 		_fmt(bank_cap),
@@ -1202,13 +1302,14 @@ func _on_village_business_purchase_requested(business_id: String) -> void:
 	business_purchase_button.disabled = not economy.can_purchase_business(business_id)
 	business_purchase_overlay.visible = true
 
-func _purchase_village_cafe() -> void:
-	if not economy.purchase_business(CAFE_BUSINESS_ID):
+func _purchase_village_business() -> void:
+	if pending_business_purchase_id.is_empty() or not economy.purchase_business(pending_business_purchase_id):
 		_refresh_ui()
 		return
 	sound_manager.play("upgrade")
 	economy.save_game()
 	business_purchase_overlay.visible = false
+	pending_business_purchase_id = ""
 	_refresh_ui()
 
 func _on_village_business_income_collect_requested(business_id: String) -> void:

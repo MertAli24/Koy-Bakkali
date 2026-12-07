@@ -13,6 +13,8 @@ signal event_ended
 signal status_updated(message: String)
 
 const SAVE_PATH: String = "user://koy_bakkali_save.cfg"
+const CAFE_BUSINESS_ID: String = "koy_kahvesi"
+const BAKERY_BUSINESS_ID: String = "koy_firini"
 const OFFLINE_CAP_SECONDS: int = 8 * 60 * 60
 const MAX_SHOP_LEVEL: int = 20
 const MAX_PRODUCT_LEVEL: int = 15
@@ -41,6 +43,13 @@ var unlocked_achievements: Dictionary = {}
 var active_quest: Dictionary = {}
 var business_ownership: Dictionary = {}
 var business_banked_cash: Dictionary = {}
+var business_purchased_at: Dictionary = {}
+var cafe_stage: int = 1
+var bakery_stage: int = 1
+var bakery_flour_stock: int = 0
+var bakery_bread_stock: int = 0
+var bakery_production_remaining: float = 0.0
+var bakery_production_duration: float = 0.0
 var _business_income_fractional: Dictionary = {}
 
 var active_event: Dictionary = {}
@@ -58,12 +67,12 @@ func _init() -> void:
 	for business_id in GameCatalog.BUSINESS_DEFS:
 		business_ownership[business_id] = false
 		business_banked_cash[business_id] = 0
+		business_purchased_at[business_id] = 0
 		_business_income_fractional[business_id] = 0.0
 	_generate_new_quest()
 
 func tick(delta: float, active_customer_count: int) -> void:
 	day_time = fmod(day_time + delta / 180.0, 1.0)
-	_accrue_business_income(delta)
 
 	if not active_event.is_empty():
 		event_time_left -= delta
@@ -102,6 +111,9 @@ func tick(delta: float, active_customer_count: int) -> void:
 		_spawn_clock -= interval
 		if active_customer_count < get_max_concurrent_customers():
 			_dispatch_next_customer()
+
+func tick_business_income(delta: float) -> void:
+	_accrue_business_income(delta)
 
 func _trigger_random_event() -> void:
 	var ev: Dictionary = GameCatalog.EVENT_DEFS[_rng.randi_range(0, GameCatalog.EVENT_DEFS.size() - 1)]
@@ -179,11 +191,167 @@ func is_business_owned(business_id: String) -> bool:
 func get_business_banked_cash(business_id: String) -> int:
 	return maxi(0, int(business_banked_cash.get(business_id, 0)))
 
+func get_cafe_stage_definition() -> Dictionary:
+	return GameCatalog.get_cafe_stage_definition(cafe_stage)
+
+func is_max_cafe_stage() -> bool:
+	return cafe_stage >= GameCatalog.CAFE_STAGES.size()
+
+func get_cafe_stage_upgrade_cost() -> int:
+	if not is_business_owned(CAFE_BUSINESS_ID) or is_max_cafe_stage():
+		return 0
+	return int(GameCatalog.get_cafe_stage_definition(cafe_stage + 1)["upgrade_cost"])
+
+func can_upgrade_cafe_stage() -> bool:
+	return (
+		is_business_owned(CAFE_BUSINESS_ID)
+		and not is_max_cafe_stage()
+		and cash >= get_cafe_stage_upgrade_cost()
+	)
+
+func upgrade_cafe_stage() -> bool:
+	if not is_business_owned(CAFE_BUSINESS_ID):
+		status_updated.emit("Önce Köy Kahvesi'ni satın almalısın.")
+		return false
+	if is_max_cafe_stage():
+		status_updated.emit("Köy Kahvesi en yüksek aşamada.")
+		return false
+
+	var cost: int = get_cafe_stage_upgrade_cost()
+	if cash < cost:
+		status_updated.emit("Kahvehane geliştirmesi için ₺%s gerekiyor." % cost)
+		return false
+
+	cash -= cost
+	cafe_stage += 1
+	var stage_definition: Dictionary = get_cafe_stage_definition()
+	status_updated.emit("%s açıldı!" % stage_definition["title"])
+	state_changed.emit()
+	return true
+
+func get_bakery_stage_definition() -> Dictionary:
+	var stage_index: int = clampi(bakery_stage, 1, GameCatalog.BAKERY_STAGES.size())
+	return GameCatalog.BAKERY_STAGES[stage_index - 1]
+
+func is_max_bakery_stage() -> bool:
+	return bakery_stage >= GameCatalog.BAKERY_STAGES.size()
+
+func get_bakery_stage_upgrade_cost() -> int:
+	if not is_business_owned(BAKERY_BUSINESS_ID) or is_max_bakery_stage():
+		return 0
+	return int(GameCatalog.BAKERY_STAGES[bakery_stage]["upgrade_cost"])
+
+func can_upgrade_bakery_stage() -> bool:
+	return (
+		is_business_owned(BAKERY_BUSINESS_ID)
+		and not is_max_bakery_stage()
+		and cash >= get_bakery_stage_upgrade_cost()
+	)
+
+func upgrade_bakery_stage() -> bool:
+	if not is_business_owned(BAKERY_BUSINESS_ID):
+		status_updated.emit("Önce Köy Fırını'nı satın almalısın.")
+		return false
+	if is_max_bakery_stage():
+		status_updated.emit("Köy Fırını en yüksek aşamada.")
+		return false
+
+	var cost: int = get_bakery_stage_upgrade_cost()
+	if cash < cost:
+		status_updated.emit("Fırın geliştirmesi için ₺%s gerekiyor." % cost)
+		return false
+
+	cash -= cost
+	bakery_stage += 1
+	status_updated.emit("%s açıldı!" % get_bakery_stage_definition()["title"])
+	state_changed.emit()
+	return true
+
+func get_bakery_production_time() -> float:
+	return float(get_bakery_stage_definition()["production_time"])
+
+func get_bakery_flour_pack_cost() -> int:
+	return GameCatalog.BAKERY_FLOUR_PACK_COST
+
+func get_bakery_bread_sale_price() -> int:
+	return maxi(1, int(round(float(GameCatalog.BAKERY_BREAD_PRICE) * get_prestige_multiplier())))
+
+func purchase_bakery_flour() -> bool:
+	if not is_business_owned(BAKERY_BUSINESS_ID):
+		status_updated.emit("Önce Köy Fırını'nı satın almalısın.")
+		return false
+	var cost: int = get_bakery_flour_pack_cost()
+	if cash < cost:
+		status_updated.emit("Un çuvalı için ₺%s gerekiyor." % cost)
+		return false
+
+	cash -= cost
+	bakery_flour_stock += GameCatalog.BAKERY_FLOUR_PACK_SIZE
+	_advance_quest("restock", 1)
+	status_updated.emit("Fırına %s çuval un geldi." % GameCatalog.BAKERY_FLOUR_PACK_SIZE)
+	state_changed.emit()
+	return true
+
+func start_bakery_production() -> bool:
+	if not is_business_owned(BAKERY_BUSINESS_ID):
+		return false
+	if bakery_production_remaining > 0.0:
+		return false
+	if bakery_flour_stock <= 0:
+		status_updated.emit("Ekmek üretmek için un kalmadı.")
+		return false
+
+	bakery_flour_stock -= 1
+	bakery_production_duration = get_bakery_production_time()
+	bakery_production_remaining = bakery_production_duration
+	status_updated.emit("Odun fırınına ekmek verildi.")
+	state_changed.emit()
+	return true
+
+func advance_bakery_production(delta: float) -> void:
+	if not is_business_owned(BAKERY_BUSINESS_ID) or bakery_production_remaining <= 0.0:
+		return
+
+	bakery_production_remaining = maxf(0.0, bakery_production_remaining - delta)
+	if bakery_production_remaining > 0.0:
+		return
+
+	bakery_production_duration = 0.0
+	bakery_bread_stock += 1
+	status_updated.emit("Taze ekmek hazır; müşteriye dokunarak satabilirsin.")
+	state_changed.emit()
+
+func try_sell_bakery_bread() -> int:
+	if not is_business_owned(BAKERY_BUSINESS_ID) or bakery_bread_stock <= 0:
+		return 0
+
+	bakery_bread_stock -= 1
+	var amount: int = get_bakery_bread_sale_price()
+	cash += amount
+	lifetime_earnings += amount
+	total_sales += 1
+	_advance_quest("sales", 1)
+	_advance_quest("earn", amount)
+	_check_achievements()
+	status_updated.emit("Taze ekmek ₺%s karşılığında satıldı." % amount)
+	state_changed.emit()
+	return amount
+
 func get_business_purchase_cost(business_id: String) -> int:
 	var business_def: Dictionary = GameCatalog.BUSINESS_DEFS.get(business_id, {})
 	if business_def.is_empty():
 		return 0
+	if business_id == BAKERY_BUSINESS_ID:
+		return int(GameCatalog.BAKERY_STAGES[0]["purchase_cost"])
+	if business_def.has("purchase_cost"):
+		return int(business_def["purchase_cost"])
 	return _get_shop_upgrade_cost_at_level(int(business_def["price_basis_shop_level"]))
+
+func _business_prerequisites_met(business_def: Dictionary) -> bool:
+	for required_id_variant in business_def.get("required_businesses", []):
+		if not is_business_owned(str(required_id_variant)):
+			return false
+	return true
 
 func can_purchase_business(business_id: String) -> bool:
 	var business_def: Dictionary = GameCatalog.BUSINESS_DEFS.get(business_id, {})
@@ -191,6 +359,7 @@ func can_purchase_business(business_id: String) -> bool:
 		return false
 	return (
 		shop_level >= int(business_def["unlock_shop_level"])
+		and _business_prerequisites_met(business_def)
 		and cash >= get_business_purchase_cost(business_id)
 	)
 
@@ -203,7 +372,20 @@ func purchase_business(business_id: String) -> bool:
 		status_updated.emit("%s zaten sana ait." % business_def["name"])
 		return false
 	if shop_level < int(business_def["unlock_shop_level"]):
-		status_updated.emit("%s için Bakkalın 20. seviyeye ulaşmalı." % business_def["name"])
+		status_updated.emit("%s için Bakkalın %s. seviyeye ulaşmalı." % [
+			business_def["name"],
+			business_def["unlock_shop_level"]
+		])
+		return false
+	if not _business_prerequisites_met(business_def):
+		for required_id_variant in business_def.get("required_businesses", []):
+			var required_def: Dictionary = GameCatalog.BUSINESS_DEFS.get(str(required_id_variant), {})
+			if not required_def.is_empty() and not is_business_owned(str(required_id_variant)):
+				status_updated.emit("%s için önce %s'ni satın almalısın." % [
+					business_def["name"],
+					required_def["name"]
+				])
+				return false
 		return false
 
 	var cost: int = get_business_purchase_cost(business_id)
@@ -214,6 +396,15 @@ func purchase_business(business_id: String) -> bool:
 	cash -= cost
 	business_ownership[business_id] = true
 	business_banked_cash[business_id] = 0
+	business_purchased_at[business_id] = int(Time.get_unix_time_from_system())
+	if business_id == CAFE_BUSINESS_ID:
+		cafe_stage = 1
+	elif business_id == BAKERY_BUSINESS_ID:
+		bakery_stage = 1
+		bakery_flour_stock = GameCatalog.BAKERY_STARTING_FLOUR
+		bakery_bread_stock = 0
+		bakery_production_remaining = 0.0
+		bakery_production_duration = 0.0
 	_business_income_fractional[business_id] = 0.0
 	status_updated.emit("%s satın alındı! Geliri haritadan toplayabilirsin." % business_def["name"])
 	state_changed.emit()
@@ -244,7 +435,7 @@ func _get_business_bank_cap(business_id: String) -> int:
 		return 0
 	return int(business_def["income_per_hour"]) * int(business_def["bank_cap_hours"])
 
-func _accrue_business_income(seconds: float) -> int:
+func _accrue_business_income(seconds: float, period_start: int = -1) -> int:
 	if seconds <= 0.0:
 		return 0
 
@@ -260,9 +451,18 @@ func _accrue_business_income(seconds: float) -> int:
 			continue
 
 		var business_def: Dictionary = GameCatalog.BUSINESS_DEFS[business_id]
+		var accrual_seconds: float = seconds
+		var purchased_at: int = int(business_purchased_at.get(business_id, 0))
+		if period_start >= 0 and purchased_at > 0:
+			accrual_seconds = maxf(
+				0.0,
+				float(period_start) + seconds - maxf(float(period_start), float(purchased_at))
+			)
+		if accrual_seconds <= 0.0:
+			continue
 		var remainder: float = float(_business_income_fractional.get(business_id, 0.0))
 		var exact_income: float = (
-			float(business_def["income_per_hour"]) * seconds / 3600.0
+			float(business_def["income_per_hour"]) * accrual_seconds / 3600.0
 			+ remainder
 		)
 		var added: int = mini(cap - banked, int(floor(exact_income)))
@@ -695,7 +895,14 @@ func reset_all_progress() -> void:
 		var business_id: String = str(business_id_variant)
 		business_ownership[business_id] = false
 		business_banked_cash[business_id] = 0
+		business_purchased_at[business_id] = 0
 		_business_income_fractional[business_id] = 0.0
+	cafe_stage = 1
+	bakery_stage = 1
+	bakery_flour_stock = 0
+	bakery_bread_stock = 0
+	bakery_production_remaining = 0.0
+	bakery_production_duration = 0.0
 	veresiye_entries.clear()
 	unlocked_achievements.clear()
 	active_event = {}
@@ -729,7 +936,52 @@ func load_game() -> int:
 		var banked: int = int(config.get_value("businesses", "%s_banked_cash" % business_id, 0))
 		business_ownership[business_id] = owned
 		business_banked_cash[business_id] = clampi(banked, 0, _get_business_bank_cap(business_id)) if owned else 0
+		business_purchased_at[business_id] = (
+			maxi(0, int(config.get_value("businesses", "%s_purchased_at" % business_id, 0)))
+			if owned
+			else 0
+		)
 		_business_income_fractional[business_id] = 0.0
+	cafe_stage = (
+		clampi(
+			int(config.get_value("businesses", "%s_stage" % CAFE_BUSINESS_ID, 1)),
+			1,
+			GameCatalog.CAFE_STAGES.size()
+		)
+		if is_business_owned(CAFE_BUSINESS_ID)
+		else 1
+	)
+	bakery_stage = (
+		clampi(
+			int(config.get_value("businesses", "%s_stage" % BAKERY_BUSINESS_ID, 1)),
+			1,
+			GameCatalog.BAKERY_STAGES.size()
+		)
+		if is_business_owned(BAKERY_BUSINESS_ID)
+		else 1
+	)
+	bakery_flour_stock = (
+		clampi(int(config.get_value("bakery", "flour_stock", 0)), 0, 9999)
+		if is_business_owned(BAKERY_BUSINESS_ID)
+		else 0
+	)
+	bakery_bread_stock = (
+		clampi(int(config.get_value("bakery", "bread_stock", 0)), 0, 9999)
+		if is_business_owned(BAKERY_BUSINESS_ID)
+		else 0
+	)
+	bakery_production_duration = maxf(
+		0.0,
+		float(config.get_value("bakery", "production_duration", 0.0))
+	)
+	bakery_production_remaining = clampf(
+		float(config.get_value("bakery", "production_remaining", 0.0)),
+		0.0,
+		bakery_production_duration
+	)
+	if not is_business_owned(BAKERY_BUSINESS_ID) or bakery_production_remaining <= 0.0:
+		bakery_production_duration = 0.0
+		bakery_production_remaining = 0.0
 
 	for k in staff_levels.keys():
 		staff_levels[k] = clampi(int(config.get_value("staff", k, 0)), 0, 10)
@@ -776,9 +1028,20 @@ func save_game() -> void:
 		config.set_value("businesses", "%s_owned" % business_id, is_business_owned(business_id))
 		config.set_value(
 			"businesses",
+			"%s_purchased_at" % business_id,
+			int(business_purchased_at.get(business_id, 0))
+		)
+		config.set_value(
+			"businesses",
 			"%s_banked_cash" % business_id,
 			clampi(get_business_banked_cash(business_id), 0, _get_business_bank_cap(business_id))
 		)
+	config.set_value("businesses", "%s_stage" % CAFE_BUSINESS_ID, cafe_stage)
+	config.set_value("businesses", "%s_stage" % BAKERY_BUSINESS_ID, bakery_stage)
+	config.set_value("bakery", "flour_stock", bakery_flour_stock)
+	config.set_value("bakery", "bread_stock", bakery_bread_stock)
+	config.set_value("bakery", "production_remaining", bakery_production_remaining)
+	config.set_value("bakery", "production_duration", bakery_production_duration)
 
 	for k in staff_levels.keys():
 		config.set_value("staff", k, int(staff_levels[k]))
@@ -796,7 +1059,17 @@ func save_game() -> void:
 
 func process_offline_progress(last_seen: int, now: int) -> Dictionary:
 	var away_seconds: int = clampi(now - last_seen, 0, OFFLINE_CAP_SECONDS)
-	var business_income: int = _accrue_business_income(float(away_seconds))
+	var previous_business_banks: Dictionary = business_banked_cash.duplicate(true)
+	var business_income: int = _accrue_business_income(float(away_seconds), now - away_seconds)
+	var business_income_by_id: Dictionary = {}
+	for business_id_variant in GameCatalog.BUSINESS_DEFS:
+		var business_id: String = str(business_id_variant)
+		var added: int = (
+			get_business_banked_cash(business_id)
+			- int(previous_business_banks.get(business_id, 0))
+		)
+		if added > 0:
+			business_income_by_id[business_id] = added
 	if away_seconds < 60:
 		if business_income > 0:
 			state_changed.emit()
@@ -804,7 +1077,8 @@ func process_offline_progress(last_seen: int, now: int) -> Dictionary:
 			"earnings": 0,
 			"sales": 0,
 			"away_seconds": away_seconds,
-			"business_income": business_income
+			"business_income": business_income,
+			"business_income_by_id": business_income_by_id
 		}
 
 	for entry in veresiye_entries:
@@ -853,5 +1127,6 @@ func process_offline_progress(last_seen: int, now: int) -> Dictionary:
 		"earnings": earnings,
 		"sales": sales,
 		"away_seconds": away_seconds,
-		"business_income": business_income
+		"business_income": business_income,
+		"business_income_by_id": business_income_by_id
 	}

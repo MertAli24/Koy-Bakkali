@@ -8,8 +8,20 @@ signal business_income_collect_requested(business_id: String)
 const MAP_SIZE := Vector2(720.0, 1280.0)
 const BAKKAL_ART_RECT := Rect2(240, 500, 260, 280)
 const CAFE_BUSINESS_ID: String = "koy_kahvesi"
+const BAKERY_BUSINESS_ID: String = "koy_firini"
+const CAFE_ART_RECT := Rect2(62, 320, 186, 212)
 const CAFE_COLLECT_RECT := Rect2(108, 274, 128, 40)
 const CAFE_OPEN_BADGE_RECT := Rect2(177, 353, 40, 30)
+const CAFE_STAGE_BADGE_RECT := Rect2(178, 386, 64, 22)
+const BAKERY_ART_RECT := Rect2(472, 292, 192, 212)
+const BAKERY_COLLECT_RECT := Rect2(505, 244, 128, 40)
+const BAKERY_STAGE_BADGE_RECT := Rect2(586, 374, 68, 22)
+const CAFE_STAGE_01: Texture2D = preload("res://assets/sprites/village/cafe_stage_01.png")
+const CAFE_STAGE_02: Texture2D = preload("res://assets/sprites/village/cafe_stage_02.png")
+const CAFE_STAGE_03: Texture2D = preload("res://assets/sprites/village/cafe_stage_03.png")
+const BAKERY_STAGE_01: Texture2D = preload("res://assets/sprites/village/bakery_stage_01.png")
+const BAKERY_STAGE_02: Texture2D = preload("res://assets/sprites/village/bakery_stage_02.png")
+const BAKERY_STAGE_03: Texture2D = preload("res://assets/sprites/village/bakery_stage_03.png")
 const BAKKAL_STAGE_01: Texture2D = preload("res://assets/sprites/village/bakkal_stage_01.png")
 const BAKKAL_STAGE_02: Texture2D = preload("res://assets/sprites/village/bakkal_stage_02.png")
 const BAKKAL_STAGE_03: Texture2D = preload("res://assets/sprites/village/bakkal_stage_03.png")
@@ -18,11 +30,21 @@ const BAKKAL_STAGE_05: Texture2D = preload("res://assets/sprites/village/bakkal_
 
 var _map_artwork: TextureRect
 var _bakkal_artwork: TextureRect
+var _cafe_artwork: TextureRect
+var _bakery_artwork: TextureRect
 var _shop_stage: int = 0
 var _shop_level: int = 1
 var _cafe_owned: bool = false
+var _cafe_stage: int = 1
+var _bakery_owned: bool = false
+var _bakery_stage: int = 1
 var _cafe_collect_button: Button
+var _bakery_collect_button: Button
 var _cafe_open_badge: PanelContainer
+var _cafe_stage_badge: PanelContainer
+var _cafe_stage_badge_label: Label
+var _bakery_stage_badge: PanelContainer
+var _bakery_stage_badge_label: Label
 var _title_panel: PanelContainer
 var _cash_label: Label
 var _footer_panel: PanelContainer
@@ -45,6 +67,8 @@ func _ready() -> void:
 	_map_artwork.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_build_backdrop()
 	_build_bakkal_artwork()
+	_build_cafe_artwork()
+	_build_bakery_artwork()
 	_build_header()
 	_build_business_markers()
 	_build_footer()
@@ -102,9 +126,14 @@ func set_shop_level(shop_level: int) -> void:
 	if _bakkal_artwork != null:
 		_bakkal_artwork.texture = _get_bakkal_stage_texture(_shop_stage)
 
-func set_cafe_state(shop_level: int, is_owned: bool, banked_cash: int) -> void:
+func set_cafe_state(shop_level: int, is_owned: bool, banked_cash: int, cafe_stage: int) -> void:
 	_shop_level = shop_level
 	_cafe_owned = is_owned
+	_cafe_stage = clampi(cafe_stage, 1, GameCatalog.CAFE_STAGES.size()) if _cafe_owned else 1
+	if _cafe_artwork != null:
+		_cafe_artwork.visible = _cafe_owned
+		if _cafe_owned:
+			_cafe_artwork.texture = _get_cafe_stage_texture(_cafe_stage)
 	if _business_labels.size() > 1:
 		var unlock_level: int = int(GameCatalog.BUSINESS_DEFS[CAFE_BUSINESS_ID]["unlock_shop_level"])
 		if _cafe_owned:
@@ -126,6 +155,46 @@ func set_cafe_state(shop_level: int, is_owned: bool, banked_cash: int) -> void:
 		_cafe_collect_button.text = "₺%s" % _format_amount(banked_cash)
 	if _cafe_open_badge != null:
 		_cafe_open_badge.visible = _cafe_owned
+	if _cafe_stage_badge != null:
+		_cafe_stage_badge.visible = _cafe_owned
+	if _cafe_stage_badge_label != null:
+		_cafe_stage_badge_label.text = "AŞAMA %s" % _cafe_stage
+
+func set_bakery_state(is_owned: bool, banked_cash: int, bakery_stage: int) -> void:
+	_bakery_owned = is_owned
+	_bakery_stage = clampi(bakery_stage, 1, GameCatalog.BAKERY_STAGES.size()) if _bakery_owned else 1
+	if _bakery_artwork != null:
+		_bakery_artwork.visible = _bakery_owned
+		if _bakery_owned:
+			_bakery_artwork.texture = _get_bakery_stage_texture(_bakery_stage)
+	if _business_labels.size() > 2:
+		if _bakery_owned:
+			_business_labels[2].text = "KÖY FIRINI\nAÇIK"
+		elif _cafe_owned:
+			_business_labels[2].text = "KÖY FIRINI\nSATIN AL"
+		else:
+			_business_labels[2].text = "KÖY FIRINI\nÖNCE KÖY KAHVESİ"
+	if _footer_title != null:
+		_footer_title.text = "KÖY İŞLETMELERİN AÇIK" if _bakery_owned else (
+			"YENİ DURAK: KÖY KAHVESİ" if _cafe_owned else "İLK DURAĞIN: BAKKAL"
+		)
+	if _footer_hint != null:
+		_footer_hint.text = (
+			"Fırın ve kahve gelirini haritadaki para balonlarından topla."
+			if _bakery_owned
+			else (
+				"Gelir balonuna dokunarak kahve kasasını topla."
+				if _cafe_owned
+				else "Köy Kahvesi Bakkal 20. seviyede açılır."
+			)
+		)
+	if _bakery_collect_button != null:
+		_bakery_collect_button.visible = _bakery_owned and banked_cash > 0
+		_bakery_collect_button.text = "₺%s" % _format_amount(banked_cash)
+	if _bakery_stage_badge != null:
+		_bakery_stage_badge.visible = _bakery_owned
+	if _bakery_stage_badge_label != null:
+		_bakery_stage_badge_label.text = "AŞAMA %s" % _bakery_stage
 
 func _build_bakkal_artwork() -> void:
 	_bakkal_artwork = TextureRect.new()
@@ -148,6 +217,42 @@ func _get_bakkal_stage_texture(stage: int) -> Texture2D:
 			return BAKKAL_STAGE_05
 	return BAKKAL_STAGE_01
 
+func _build_cafe_artwork() -> void:
+	_cafe_artwork = TextureRect.new()
+	_cafe_artwork.texture = CAFE_STAGE_01
+	_cafe_artwork.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_cafe_artwork.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_cafe_artwork.stretch_mode = TextureRect.STRETCH_SCALE
+	_cafe_artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cafe_artwork.visible = false
+	add_child(_cafe_artwork)
+
+func _get_cafe_stage_texture(stage: int) -> Texture2D:
+	match stage:
+		2:
+			return CAFE_STAGE_02
+		3:
+			return CAFE_STAGE_03
+	return CAFE_STAGE_01
+
+func _build_bakery_artwork() -> void:
+	_bakery_artwork = TextureRect.new()
+	_bakery_artwork.texture = BAKERY_STAGE_01
+	_bakery_artwork.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_bakery_artwork.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bakery_artwork.stretch_mode = TextureRect.STRETCH_SCALE
+	_bakery_artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bakery_artwork.visible = false
+	add_child(_bakery_artwork)
+
+func _get_bakery_stage_texture(stage: int) -> Texture2D:
+	match stage:
+		2:
+			return BAKERY_STAGE_02
+		3:
+			return BAKERY_STAGE_03
+	return BAKERY_STAGE_01
+
 func _build_business_markers() -> void:
 	_add_business_marker(
 		"bakkal",
@@ -164,8 +269,8 @@ func _build_business_markers() -> void:
 		false
 	)
 	_add_business_marker(
-		"firin",
-		Rect2(472, 292, 192, 212),
+		BAKERY_BUSINESS_ID,
+		BAKERY_ART_RECT,
 		Rect2(468, 486, 196, 42),
 		"FIRIN\nKİLİTLİ",
 		false
@@ -192,6 +297,21 @@ func _build_business_markers() -> void:
 	add_child(_cafe_collect_button)
 	_place_on_map(_cafe_collect_button, CAFE_COLLECT_RECT)
 
+	_bakery_collect_button = Button.new()
+	_bakery_collect_button.focus_mode = Control.FOCUS_NONE
+	_bakery_collect_button.visible = false
+	_bakery_collect_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_bakery_collect_button.add_theme_font_size_override("font_size", 12)
+	_bakery_collect_button.add_theme_color_override("font_color", Color("#4f331f"))
+	_bakery_collect_button.add_theme_stylebox_override("normal", _panel_style())
+	_bakery_collect_button.add_theme_stylebox_override("hover", _highlight_style())
+	_bakery_collect_button.add_theme_stylebox_override("pressed", _highlight_style(true))
+	_bakery_collect_button.pressed.connect(func():
+		business_income_collect_requested.emit(BAKERY_BUSINESS_ID)
+	)
+	add_child(_bakery_collect_button)
+	_place_on_map(_bakery_collect_button, BAKERY_COLLECT_RECT)
+
 	_cafe_open_badge = _make_panel()
 	_cafe_open_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cafe_open_badge.visible = false
@@ -202,6 +322,28 @@ func _build_business_markers() -> void:
 	_cafe_open_badge.add_child(open_label)
 	add_child(_cafe_open_badge)
 	_place_on_map(_cafe_open_badge, CAFE_OPEN_BADGE_RECT)
+
+	_cafe_stage_badge = _make_panel()
+	_cafe_stage_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cafe_stage_badge.visible = false
+	_cafe_stage_badge_label = _make_label("", 8, Color("#f0d48e"), true)
+	_cafe_stage_badge_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cafe_stage_badge_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_cafe_stage_badge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cafe_stage_badge.add_child(_cafe_stage_badge_label)
+	add_child(_cafe_stage_badge)
+	_place_on_map(_cafe_stage_badge, CAFE_STAGE_BADGE_RECT)
+
+	_bakery_stage_badge = _make_panel()
+	_bakery_stage_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bakery_stage_badge.visible = false
+	_bakery_stage_badge_label = _make_label("", 8, Color("#f0d48e"), true)
+	_bakery_stage_badge_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_bakery_stage_badge_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_bakery_stage_badge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bakery_stage_badge.add_child(_bakery_stage_badge_label)
+	add_child(_bakery_stage_badge)
+	_place_on_map(_bakery_stage_badge, BAKERY_STAGE_BADGE_RECT)
 
 func _add_business_marker(
 	business_id: String,
@@ -227,6 +369,13 @@ func _add_business_marker(
 				business_purchase_requested.emit(business_id)
 			else:
 				_show_locked_notice("KÖY KAHVESİ — BAKKAL 20. SEVİYEDE AÇILIR")
+		elif business_id == BAKERY_BUSINESS_ID:
+			if _bakery_owned:
+				business_selected.emit(business_id)
+			elif _cafe_owned:
+				business_purchase_requested.emit(business_id)
+			else:
+				_show_locked_notice("KÖY FIRINI — ÖNCE KÖY KAHVESİ SATIN ALINMALI")
 		elif is_open:
 			business_selected.emit(business_id)
 		else:
@@ -294,12 +443,17 @@ func _layout_map() -> void:
 	_place_on_map(_footer_panel, Rect2(22, 1150, 676, 92))
 	_place_on_map(_notice_panel, Rect2(70, 1060, 580, 64))
 	_place_on_map(_bakkal_artwork, BAKKAL_ART_RECT)
+	_place_on_map(_cafe_artwork, CAFE_ART_RECT)
+	_place_on_map(_bakery_artwork, BAKERY_ART_RECT)
 
 	for i in range(_business_buttons.size()):
 		_place_on_map(_business_buttons[i], _business_rects[i])
 		_place_on_map(_business_labels[i], _label_rects[i])
 	_place_on_map(_cafe_collect_button, CAFE_COLLECT_RECT)
+	_place_on_map(_bakery_collect_button, BAKERY_COLLECT_RECT)
 	_place_on_map(_cafe_open_badge, CAFE_OPEN_BADGE_RECT)
+	_place_on_map(_cafe_stage_badge, CAFE_STAGE_BADGE_RECT)
+	_place_on_map(_bakery_stage_badge, BAKERY_STAGE_BADGE_RECT)
 
 func _place_on_map(control: Control, design_rect: Rect2) -> void:
 	if control == null:

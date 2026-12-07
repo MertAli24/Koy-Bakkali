@@ -62,8 +62,98 @@ const BUSINESS_DEFS: Dictionary = {
 		"price_basis_shop_level": 19,
 		"income_per_hour": 150000,
 		"bank_cap_hours": 8
+	},
+	"koy_firini": {
+		"id": "koy_firini",
+		"name": "Köy Fırını",
+		"unlock_shop_level": 1,
+		"required_businesses": ["koy_kahvesi"],
+		"income_per_hour": 240000,
+		"bank_cap_hours": 8
 	}
 }
+
+const CAFE_STAGES: Array[Dictionary] = [
+	{
+		"stage": 1,
+		"title": "Başlangıç Kahvehanesi",
+		"customer_capacity": 3,
+		"arrival_interval": 12.0,
+		"upgrade_cost": 0
+	},
+	{
+		"stage": 2,
+		"title": "Gelişen Kahvehane",
+		"customer_capacity": 4,
+		"arrival_interval": 9.0,
+		"upgrade_cost": 1200000
+	},
+	{
+		"stage": 3,
+		"title": "Büyük Kahvehane",
+		"customer_capacity": 5,
+		"arrival_interval": 7.0,
+		"upgrade_cost": 3600000
+	}
+]
+
+const BAKERY_STAGES: Array[Dictionary] = [
+	{
+		"stage": 1,
+		"title": "Köy Fırını",
+		"customer_capacity": 2,
+		"arrival_interval": 18.0,
+		"production_time": 24.0,
+		"purchase_cost": 14300000,
+		"upgrade_cost": 0
+	},
+	{
+		"stage": 2,
+		"title": "Gelişen Köy Fırını",
+		"customer_capacity": 3,
+		"arrival_interval": 13.0,
+		"production_time": 18.0,
+		"purchase_cost": 0,
+		"upgrade_cost": 3600000
+	},
+	{
+		"stage": 3,
+		"title": "Büyük Köy Fırını",
+		"customer_capacity": 4,
+		"arrival_interval": 9.0,
+		"production_time": 12.0,
+		"purchase_cost": 0,
+		"upgrade_cost": 7200000
+	}
+]
+
+const BAKERY_FLOUR_PACK_SIZE: int = 10
+const BAKERY_FLOUR_PACK_COST: int = 1000
+const BAKERY_STARTING_FLOUR: int = 5
+const BAKERY_BREAD_PRICE: int = 280
+
+const BAKERY_CUSTOMER_DEFS: Array[Dictionary] = [
+	{
+		"id": "firin_mudavimi",
+		"name": "Fırın Müdavimi",
+		"sprite": "res://assets/sprites/characters/customer_elder.png"
+	},
+	{
+		"id": "ciftci_amca",
+		"name": "Çiftçi Amca",
+		"sprite": "res://assets/sprites/characters/customer_farmer.png"
+	},
+	{
+		"id": "koy_teyzesi",
+		"name": "Köy Teyzesi",
+		"sprite": "res://assets/sprites/characters/customer_auntie.png"
+	},
+	{
+		"id": "firinci_ciragi",
+		"name": "Fırıncı Çırağı",
+		"sprite": "res://assets/sprites/characters/customer_baker.png"
+	}
+]
 
 const STATION_DEFS: Dictionary = {
 	"bread_crate": {
@@ -623,6 +713,33 @@ const STAFF_DEFS: Array[Dictionary] = [
 	}
 ]
 
+const CAFE_CUSTOMER_DEFS: Array[Dictionary] = [
+	{
+		"id": "kahve_dedesi",
+		"name": "Kahve Müdavimi",
+		"sprite": "res://assets/sprites/characters/customer_elder.png",
+		"order": "ÇAY"
+	},
+	{
+		"id": "ciftci_amca",
+		"name": "Çiftçi Amca",
+		"sprite": "res://assets/sprites/characters/customer_farmer.png",
+		"order": "ÇAY"
+	},
+	{
+		"id": "koy_teyzesi",
+		"name": "Köy Teyzesi",
+		"sprite": "res://assets/sprites/characters/customer_auntie.png",
+		"order": "ÇAY"
+	},
+	{
+		"id": "muhtar",
+		"name": "Mahalle Muhtarı",
+		"sprite": "res://assets/sprites/characters/customer_muhtar.png",
+		"order": "ÇAY"
+	}
+]
+
 const EVENT_DEFS: Array[Dictionary] = [
 	{
 		"id": "friday_market",
@@ -707,6 +824,10 @@ static func get_product_upgrade_cost(product: Dictionary) -> int:
 
 static func get_staff_upgrade_cost(staff_def: Dictionary, current_level: int) -> int:
 	return int(round(float(staff_def["base_cost"]) * pow(float(staff_def["cost_mult"]), float(current_level))))
+
+static func get_cafe_stage_definition(stage_index: int) -> Dictionary:
+	var safe_index: int = clampi(stage_index, 1, CAFE_STAGES.size())
+	return CAFE_STAGES[safe_index - 1]
 
 static func get_shop_era_title(shop_lvl: int) -> String:
 	return get_shop_stage_title(shop_lvl)

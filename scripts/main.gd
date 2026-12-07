@@ -1,14 +1,23 @@
 extends Control
 
 const VILLAGE_MAP_SCENE: PackedScene = preload("res://scenes/village_map.tscn")
+const CAFE_SCENE: PackedScene = preload("res://scenes/cafe_interior.tscn")
+const CAFE_BUSINESS_ID: String = "koy_kahvesi"
 
 var economy: EconomyManager
 var sound_manager: SoundManager
 var village_map: VillageMap
 var save_clock: float = 0.0
+var business_ui_clock: float = 0.0
 var active_tab: int = 0
 var active_category: String = "all"
 var reset_confirm_step: bool = false
+var stage_overlay: ColorRect
+var stage_title_label: Label
+var stage_body_label: Label
+var business_purchase_overlay: ColorRect
+var business_purchase_body_label: Label
+var business_purchase_button: Button
 
 var root_margin: MarginContainer
 var money_label: Label
@@ -20,6 +29,7 @@ var status_label: Label
 var map_return_button: Button
 var settings_button: Button
 var shop_scene: ShopScene
+var cafe_scene: CafeScene
 
 var tab_buttons: Array[Button] = []
 var tab_scrolls: Array[ScrollContainer] = []
@@ -27,6 +37,7 @@ var stock_list_box: VBoxContainer
 var upgrade_list_box: VBoxContainer
 var staff_list_box: VBoxContainer
 var village_list_box: VBoxContainer
+var panel_tab_buttons: Array[Button] = []
 
 var offline_overlay: ColorRect
 var offline_body_label: Label
@@ -36,6 +47,8 @@ var settings_sfx_btn: Button
 var settings_music_btn: Button
 var settings_reset_btn: Button
 var settings_stats_label: Label
+var management_overlay: ColorRect
+var management_panel: PanelContainer
 
 func _ready() -> void:
 	economy = EconomyManager.new()
@@ -55,12 +68,13 @@ func _ready() -> void:
 	economy.state_changed.connect(_refresh_ui)
 	economy.status_updated.connect(_on_status_updated)
 	economy.shop_upgraded.connect(_on_shop_upgraded)
+	economy.shop_stage_changed.connect(_on_shop_stage_changed)
 	economy.event_started.connect(func(_ev: Dictionary): sound_manager.play("event"))
 
 	var offline_summary: Dictionary = economy.process_offline_progress(last_seen, now)
 	_refresh_ui()
 
-	if int(offline_summary["earnings"]) > 0:
+	if int(offline_summary["earnings"]) > 0 or int(offline_summary["business_income"]) > 0:
 		_show_offline_modal(offline_summary)
 		economy.save_game()
 
@@ -69,6 +83,11 @@ func _process(delta: float) -> void:
 	if save_clock >= 15.0:
 		save_clock = 0.0
 		economy.save_game()
+	business_ui_clock += delta
+	if business_ui_clock >= 1.0:
+		business_ui_clock = 0.0
+		if village_map != null and village_map.visible:
+			_refresh_cafe_map_state()
 
 func _notification(what: int) -> void:
 	if economy == null:
@@ -81,7 +100,20 @@ func _notification(what: int) -> void:
 		economy.save_game()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		economy.save_game()
-		get_tree().quit()
+		if stage_overlay != null and stage_overlay.visible:
+			stage_overlay.visible = false
+		elif management_overlay != null and management_overlay.visible:
+			management_overlay.visible = false
+		elif settings_overlay != null and settings_overlay.visible:
+			settings_overlay.visible = false
+		elif offline_overlay != null and offline_overlay.visible:
+			offline_overlay.visible = false
+		elif business_purchase_overlay != null and business_purchase_overlay.visible:
+			business_purchase_overlay.visible = false
+		elif cafe_scene != null and cafe_scene.visible:
+			_show_village_map()
+		else:
+			get_tree().quit()
 
 func _apply_safe_area() -> void:
 	if root_margin == null:
@@ -113,74 +145,69 @@ func _build_ui() -> void:
 	add_child(root_margin)
 
 	var main_vbox := VBoxContainer.new()
-	main_vbox.add_theme_constant_override("separation", 8)
+	main_vbox.add_theme_constant_override("separation", 6)
 	root_margin.add_child(main_vbox)
 
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 8)
 	main_vbox.add_child(header)
 
-	var title := _make_label("KÖY BAKKALI", 26, Color("#f6e5c1"), true)
+	var title := _make_label("BAKKAL", 19, Color("#f6e5c1"), true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 
-	map_return_button = _make_button("KÖY HARİTASI", 11, Color("#52734d"), Color("#b79255"), Color("#fff1c8"))
-	map_return_button.custom_minimum_size = Vector2(108, 36)
+	money_label = _make_label("₺360", 20, Color("#fff2c6"), true)
+	money_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	money_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	header.add_child(money_label)
+
+	map_return_button = _make_button("KÖY", 12, Color("#52734d"), Color("#b79255"), Color("#fff1c8"))
+	map_return_button.custom_minimum_size = Vector2(66, 42)
 	map_return_button.pressed.connect(_show_village_map)
 	header.add_child(map_return_button)
 
-	settings_button = _make_button("AYARLAR", 13, Color("#68472d"), Color("#c59b58"), Color("#fff1cc"))
-	settings_button.custom_minimum_size = Vector2(104, 36)
+	settings_button = _make_button("AYAR", 12, Color("#68472d"), Color("#c59b58"), Color("#fff1cc"))
+	settings_button.custom_minimum_size = Vector2(66, 42)
 	settings_button.pressed.connect(_open_settings_modal)
 	header.add_child(settings_button)
 
 	var summary_panel := PanelContainer.new()
-	summary_panel.add_theme_stylebox_override("panel", _box_style(Color("#3d573e"), Color("#b79255"), 14))
+	summary_panel.add_theme_stylebox_override("panel", _box_style(Color("#3d573e"), Color("#b79255"), 10))
 	main_vbox.add_child(summary_panel)
 
-	var sum_margin := _margin(12, 8, 12, 8)
+	var sum_margin := _margin(10, 5, 10, 5)
 	summary_panel.add_child(sum_margin)
 
 	var sum_vbox := VBoxContainer.new()
-	sum_vbox.add_theme_constant_override("separation", 5)
+	sum_vbox.add_theme_constant_override("separation", 2)
 	sum_margin.add_child(sum_vbox)
 
 	var sum_row := HBoxContainer.new()
 	sum_vbox.add_child(sum_row)
-
-	var left_col := VBoxContainer.new()
-	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sum_row.add_child(left_col)
-	left_col.add_child(_make_label("KASADAKİ PARA", 11, Color("#d4e3cb")))
-	money_label = _make_label("₺360", 26, Color("#fff2c6"), true)
-	left_col.add_child(money_label)
-
-	var right_col := VBoxContainer.new()
-	right_col.alignment = BoxContainer.ALIGNMENT_CENTER
-	sum_row.add_child(right_col)
-	level_label = _make_label("DÜKKÂN SV. 1 / 20", 14, Color("#fff2c6"), true)
-	level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	right_col.add_child(level_label)
-	next_unlock_label = _make_label("Sv.2 Kilidi: Simit, Gazoz", 11, Color("#f2dfa6"))
-	next_unlock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	right_col.add_child(next_unlock_label)
 	stats_label = _make_label("Satış: 0", 11, Color("#d4e3cb"))
 	stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	right_col.add_child(stats_label)
+	stats_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	level_label = _make_label("DÜKKÂN SV. 1 / 20", 14, Color("#fff2c6"), true)
+	sum_row.add_child(level_label)
+	sum_row.add_child(stats_label)
 
 	shop_progress_bar = ProgressBar.new()
 	shop_progress_bar.min_value = 0.0
 	shop_progress_bar.max_value = 100.0
 	shop_progress_bar.value = 0.0
 	shop_progress_bar.show_percentage = false
-	shop_progress_bar.custom_minimum_size = Vector2(0, 8)
+	shop_progress_bar.custom_minimum_size = Vector2(0, 6)
 	shop_progress_bar.add_theme_stylebox_override("background", _box_style(Color("#364d33"), Color("#2c3f2a"), 4))
 	shop_progress_bar.add_theme_stylebox_override("fill", _box_style(Color("#ebd089"), Color("#d4b464"), 4))
 	sum_vbox.add_child(shop_progress_bar)
 
+	next_unlock_label = _make_label("Sonraki: Simit · Gazoz", 10, Color("#f2dfa6"))
+	sum_vbox.add_child(next_unlock_label)
+
 	var scene_frame := PanelContainer.new()
-	scene_frame.add_theme_stylebox_override("panel", _box_style(Color("#52351f"), Color("#d0a45f"), 14))
-	scene_frame.custom_minimum_size = Vector2(0, 500)
+	scene_frame.add_theme_stylebox_override("panel", _box_style(Color("#52351f"), Color("#d0a45f"), 8))
+	scene_frame.custom_minimum_size = Vector2(0, 760)
+	scene_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main_vbox.add_child(scene_frame)
 
 	shop_scene = ShopScene.new()
@@ -190,64 +217,40 @@ func _build_ui() -> void:
 
 	status_label = _make_label("Bakkal açıldı! İlk müşteriler yolda...", 13, Color("#f0d7a8"))
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status_label.custom_minimum_size = Vector2(0, 24)
 	main_vbox.add_child(status_label)
 
 	var tab_bar := HBoxContainer.new()
-	tab_bar.add_theme_constant_override("separation", 6)
+	tab_bar.add_theme_constant_override("separation", 7)
 	main_vbox.add_child(tab_bar)
 
-	var tab_titles: Array[String] = ["TOPTANCI", "REYONLAR", "EKİP & DEFTER", "KÖY & GÖREV"]
+	var tab_titles: Array[String] = ["STOK", "GELİŞTİR", "EKİP", "KÖY"]
 	for i in range(tab_titles.size()):
 		var btn := _make_button(tab_titles[i], 12, Color("#68472d"), Color("#b79255"), Color("#f6e5c1"))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, 36)
-		btn.pressed.connect(_select_tab.bind(i))
+		btn.custom_minimum_size = Vector2(0, 54)
+		btn.pressed.connect(_open_management_tab.bind(i))
 		tab_bar.add_child(btn)
 		tab_buttons.append(btn)
 
-	var content_panel := PanelContainer.new()
-	content_panel.add_theme_stylebox_override("panel", _box_style(Color("#f0e2c5"), Color("#b18a50"), 14))
-	content_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	main_vbox.add_child(content_panel)
-
-	var content_margin := _margin(10, 10, 10, 10)
-	content_panel.add_child(content_margin)
-
-	var content_holder := Control.new()
-	content_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content_margin.add_child(content_holder)
-
-	for i in range(4):
-		var sc := ScrollContainer.new()
-		sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		sc.visible = (i == 0)
-		content_holder.add_child(sc)
-		tab_scrolls.append(sc)
-
-		var vbox := VBoxContainer.new()
-		vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		vbox.add_theme_constant_override("separation", 8)
-		sc.add_child(vbox)
-
-		if i == 0:
-			stock_list_box = vbox
-		elif i == 1:
-			upgrade_list_box = vbox
-		elif i == 2:
-			staff_list_box = vbox
-		else:
-			village_list_box = vbox
-
 	village_map = VILLAGE_MAP_SCENE.instantiate() as VillageMap
 	village_map.business_selected.connect(_on_village_business_selected)
+	village_map.business_purchase_requested.connect(_on_village_business_purchase_requested)
+	village_map.business_income_collect_requested.connect(_on_village_business_income_collect_requested)
 	add_child(village_map)
+
+	cafe_scene = CAFE_SCENE.instantiate() as CafeScene
+	cafe_scene.return_to_village.connect(_show_village_map)
+	cafe_scene.visible = false
+	add_child(cafe_scene)
 	root_margin.visible = false
 	map_return_button.visible = false
 
 	_build_offline_modal()
 	_build_settings_modal()
+	_build_management_panel()
+	_build_stage_modal()
+	_build_business_purchase_modal()
 	_select_tab(0)
 
 func _build_offline_modal() -> void:
@@ -359,10 +362,187 @@ func _build_settings_modal() -> void:
 	)
 	vbox.add_child(close_btn)
 
+func _build_management_panel() -> void:
+	management_overlay = ColorRect.new()
+	management_overlay.color = Color(0.10, 0.07, 0.04, 0.64)
+	management_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	management_overlay.visible = false
+	add_child(management_overlay)
+
+	management_panel = PanelContainer.new()
+	management_panel.anchor_left = 0.025
+	management_panel.anchor_right = 0.975
+	management_panel.anchor_top = 0.385
+	management_panel.anchor_bottom = 0.95
+	management_panel.add_theme_stylebox_override(
+		"panel",
+		_box_style(Color("#f0e2c5"), Color("#c59b58"), 12)
+	)
+	management_overlay.add_child(management_panel)
+
+	var panel_margin := _margin(12, 10, 12, 12)
+	management_panel.add_child(panel_margin)
+	var panel_vbox := VBoxContainer.new()
+	panel_vbox.add_theme_constant_override("separation", 8)
+	panel_margin.add_child(panel_vbox)
+
+	var panel_header := HBoxContainer.new()
+	panel_vbox.add_child(panel_header)
+	var panel_title := _make_label("DÜKKÂN YÖNETİMİ", 17, Color("#4f331f"), true)
+	panel_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel_header.add_child(panel_title)
+
+	var close_btn := _make_button("KAPAT", 11, Color("#68472d"), Color("#b79255"), Color("#fff1c8"))
+	close_btn.custom_minimum_size = Vector2(76, 42)
+	close_btn.pressed.connect(func(): management_overlay.visible = false)
+	panel_header.add_child(close_btn)
+
+	var panel_tabs := HBoxContainer.new()
+	panel_tabs.add_theme_constant_override("separation", 5)
+	panel_vbox.add_child(panel_tabs)
+	var panel_tab_titles: Array[String] = ["STOK", "GELİŞTİR", "EKİP", "KÖY"]
+	for i in range(panel_tab_titles.size()):
+		var btn := _make_button(panel_tab_titles[i], 11, Color("#68472d"), Color("#b79255"), Color("#f6e5c1"))
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(0, 44)
+		btn.pressed.connect(_select_tab.bind(i))
+		panel_tabs.add_child(btn)
+		panel_tab_buttons.append(btn)
+
+	var content_panel := PanelContainer.new()
+	content_panel.add_theme_stylebox_override("panel", _box_style(Color("#fffaf0"), Color("#d0b98e"), 8))
+	content_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel_vbox.add_child(content_panel)
+
+	var content_margin := _margin(8, 8, 8, 8)
+	content_panel.add_child(content_margin)
+	var content_holder := Control.new()
+	content_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content_margin.add_child(content_holder)
+
+	for i in range(4):
+		var sc := ScrollContainer.new()
+		sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		sc.visible = (i == 0)
+		content_holder.add_child(sc)
+		tab_scrolls.append(sc)
+
+		var vbox := VBoxContainer.new()
+		vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vbox.add_theme_constant_override("separation", 8)
+		sc.add_child(vbox)
+
+		if i == 0:
+			stock_list_box = vbox
+		elif i == 1:
+			upgrade_list_box = vbox
+		elif i == 2:
+			staff_list_box = vbox
+		else:
+			village_list_box = vbox
+
+func _build_stage_modal() -> void:
+	stage_overlay = ColorRect.new()
+	stage_overlay.color = Color(0.10, 0.07, 0.04, 0.78)
+	stage_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stage_overlay.visible = false
+	add_child(stage_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stage_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(540, 400)
+	card.add_theme_stylebox_override("panel", _box_style(Color("#fbf3e1"), Color("#d0a45f"), 18))
+	center.add_child(card)
+
+	var m := _margin(22, 20, 22, 20)
+	card.add_child(m)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	m.add_child(vbox)
+
+	var eyebrow := _make_label("YENİ BİR DÖNEM BAŞLIYOR", 12, Color("#98703b"), true)
+	eyebrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(eyebrow)
+
+	stage_title_label = _make_label("", 23, Color("#4f331f"), true)
+	stage_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stage_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(stage_title_label)
+
+	stage_body_label = _make_label("", 14, Color("#5e4631"))
+	stage_body_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stage_body_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	stage_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stage_body_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(stage_body_label)
+
+	var continue_btn := _make_button("DÜKKÂNA DÖN", 15, Color("#52734d"), Color("#3b5737"), Color("#fff8e8"))
+	continue_btn.custom_minimum_size = Vector2(0, 50)
+	continue_btn.pressed.connect(func(): stage_overlay.visible = false)
+	vbox.add_child(continue_btn)
+
+func _build_business_purchase_modal() -> void:
+	business_purchase_overlay = ColorRect.new()
+	business_purchase_overlay.color = Color(0.10, 0.07, 0.04, 0.78)
+	business_purchase_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	business_purchase_overlay.visible = false
+	add_child(business_purchase_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	business_purchase_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(540, 340)
+	card.add_theme_stylebox_override("panel", _box_style(Color("#fbf3e1"), Color("#d0a45f"), 18))
+	center.add_child(card)
+
+	var margin := _margin(22, 20, 22, 20)
+	card.add_child(margin)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 14)
+	margin.add_child(vbox)
+
+	var title := _make_label("KÖY KAHVESİ", 23, Color("#4f331f"), true)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(title)
+
+	business_purchase_body_label = _make_label("", 15, Color("#5e4631"))
+	business_purchase_body_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	business_purchase_body_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	business_purchase_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	business_purchase_body_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(business_purchase_body_label)
+
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	vbox.add_child(actions)
+
+	var cancel_button := _make_button("VAZGEÇ", 14, Color("#e6d6b5"), Color("#b89c6b"), Color("#4f331f"))
+	cancel_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cancel_button.custom_minimum_size = Vector2(0, 50)
+	cancel_button.pressed.connect(func(): business_purchase_overlay.visible = false)
+	actions.add_child(cancel_button)
+
+	business_purchase_button = _make_button("SATIN AL", 14, Color("#52734d"), Color("#3b5737"), Color("#fff8e8"))
+	business_purchase_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	business_purchase_button.custom_minimum_size = Vector2(0, 50)
+	business_purchase_button.pressed.connect(_purchase_village_cafe)
+	actions.add_child(business_purchase_button)
+
 func _open_settings_modal() -> void:
 	reset_confirm_step = false
 	_update_settings_labels()
 	settings_overlay.visible = true
+
+func _open_management_tab(idx: int) -> void:
+	management_overlay.visible = true
+	_select_tab(idx)
 
 func _update_settings_labels() -> void:
 	if settings_sfx_btn == null:
@@ -387,12 +567,17 @@ func _show_offline_modal(summary: Dictionary) -> void:
 	var hrs: int = int(mins / 60)
 	var rem_m: int = mins % 60
 	var time_str: String = "%s saat %s dk" % [hrs, rem_m] if hrs > 0 else "%s dakika" % mins
-	offline_body_label.text = "Yokluğunda (%s) dükkânın açık kaldı.
+	var cafe_income: int = int(summary.get("business_income", 0))
+	var cafe_line: String = ""
+	if cafe_income > 0:
+		cafe_line = "\n\nKöy Kahvesi kasasında ayrıca ₺%s birikti; haritadan toplayabilirsin." % _fmt(cafe_income)
+	offline_body_label.text = "Yokluğunda (%s) işletmelerin çalışmaya devam etti.
 
-Köylülere toplam %s ürün satıldı ve kasaya ₺%s girdi!" % [
+Bakkal %s ürün sattı ve ₺%s kazandı.%s" % [
 		time_str,
 		summary["sales"],
-		_fmt(int(summary["earnings"]))
+		_fmt(int(summary["earnings"])),
+		cafe_line
 	]
 	offline_overlay.visible = true
 
@@ -403,8 +588,8 @@ func _select_tab(idx: int) -> void:
 		var is_sel: bool = (i == idx)
 		var bg: Color = Color("#54734a") if is_sel else Color("#68472d")
 		var fg: Color = Color("#fff8e8") if is_sel else Color("#f2dfb6")
-		tab_buttons[i].add_theme_stylebox_override("normal", _box_style(bg, Color("#b79255"), 10))
-		tab_buttons[i].add_theme_color_override("font_color", fg)
+		panel_tab_buttons[i].add_theme_stylebox_override("normal", _box_style(bg, Color("#b79255"), 8))
+		panel_tab_buttons[i].add_theme_color_override("font_color", fg)
 	_refresh_ui()
 
 func _refresh_ui() -> void:
@@ -413,8 +598,18 @@ func _refresh_ui() -> void:
 	money_label.text = "₺%s" % _fmt(economy.cash)
 	if village_map != null:
 		village_map.set_cash_text(money_label.text)
+		village_map.set_shop_level(economy.shop_level)
+		_refresh_cafe_map_state()
+	if cafe_scene != null:
+		cafe_scene.set_wallet_text(money_label.text)
 	var star_suffix: String = "  ★%s" % economy.prestige_stars if economy.prestige_stars > 0 else ""
-	level_label.text = "DÜKKÂN SV. %s / %s%s" % [economy.shop_level, EconomyManager.MAX_SHOP_LEVEL, star_suffix]
+	var stage_index: int = GameCatalog.get_shop_stage_index(economy.shop_level)
+	level_label.text = "AŞAMA %s  ·  SV. %s/%s%s" % [
+		stage_index,
+		economy.shop_level,
+		EconomyManager.MAX_SHOP_LEVEL,
+		star_suffix
+	]
 	next_unlock_label.text = GameCatalog.get_next_unlock_summary(economy.shop_level)
 	stats_label.text = "Satış: %s  ·  Hız: %.1fs  ·  Çarpan: %.2fx" % [
 		economy.total_sales,
@@ -428,10 +623,11 @@ func _refresh_ui() -> void:
 		var next_cost: float = maxf(1.0, float(economy.get_shop_upgrade_cost()))
 		shop_progress_bar.value = clampf((float(economy.cash) / next_cost) * 100.0, 0.0, 100.0)
 
-	tab_buttons[0].text = "TOPTANCI (!)" if economy.has_any_empty_unlocked_shelf() else "TOPTANCI"
-	tab_buttons[2].text = "EKİP & DEFTER (!)" if economy.has_ready_veresiye() else "EKİP & DEFTER"
+	tab_buttons[0].text = "STOK !" if economy.has_any_empty_unlocked_shelf() else "STOK"
+	tab_buttons[1].text = "GELİŞTİR"
+	tab_buttons[2].text = "EKİP !" if economy.has_ready_veresiye() else "EKİP"
 	var quest_done: bool = (not economy.active_quest.is_empty() and int(economy.active_quest["progress"]) >= int(economy.active_quest["target"]))
-	tab_buttons[3].text = "KÖY & GÖREV (!)" if quest_done else "KÖY & GÖREV"
+	tab_buttons[3].text = "KÖY !" if quest_done else "KÖY"
 
 	if active_tab == 0:
 		_rebuild_stock_tab()
@@ -525,7 +721,7 @@ func _rebuild_stock_tab() -> void:
 			continue
 
 		var stock: int = int(prod["stock"])
-		var cap: int = GameCatalog.get_product_capacity(prod)
+		var cap: int = GameCatalog.get_product_capacity(prod, economy.shop_level)
 		var price: int = GameCatalog.get_product_price(prod)
 		var title_col: Color = Color("#b8392b") if stock == 0 else Color("#4f331f")
 		var stock_suffix: String = " [BİTTİ!]" if stock == 0 else ""
@@ -587,19 +783,43 @@ func _rebuild_upgrade_tab() -> void:
 	var sinfo := VBoxContainer.new()
 	sinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	srow.add_child(sinfo)
-	sinfo.add_child(_make_label("DÜKKÂNI BÜYÜT (Sv. %s / %s)" % [economy.shop_level, EconomyManager.MAX_SHOP_LEVEL], 15, Color("#4f331f"), true))
-	sinfo.add_child(_make_label("Yeni reyon/ürün açar, bina mimarisini ve müşteri sıklığını artırır.", 11, Color("#6e5840")))
+	var stage_def: Dictionary = GameCatalog.get_shop_stage_definition(economy.shop_level)
+	var stage_index: int = int(stage_def["stage"])
+	var stage_start: int = int(stage_def["min_level"])
+	var stage_end: int = int(stage_def["max_level"])
+	var stage_level: int = economy.shop_level - stage_start + 1
+	var stage_levels: int = stage_end - stage_start + 1
+	sinfo.add_child(_make_label("AŞAMA %s/5 · %s" % [stage_index, str(stage_def["title"]).to_upper()], 14, Color("#4f331f"), true))
+	sinfo.add_child(_make_label("Seviye %s–%s · Bu aşamada %s/%s" % [
+		stage_start,
+		stage_end,
+		stage_level,
+		stage_levels
+	], 11, Color("#6e5840")))
+
+	var stage_progress := ProgressBar.new()
+	stage_progress.min_value = 0.0
+	stage_progress.max_value = 100.0
+	stage_progress.value = float(stage_level) / float(stage_levels) * 100.0
+	stage_progress.show_percentage = false
+	stage_progress.custom_minimum_size = Vector2(0, 7)
+	stage_progress.add_theme_stylebox_override("background", _box_style(Color("#e6dbc3"), Color("#d2c2a3"), 5))
+	stage_progress.add_theme_stylebox_override("fill", _box_style(Color("#6b945e"), Color("#527547"), 5))
+	sinfo.add_child(stage_progress)
+	sinfo.add_child(_make_label(str(stage_def["description"]), 10, Color("#6e5840")))
 
 	var shop_btn := _make_button("", 12, Color("#a35f39"), Color("#7c4425"), Color("#fff8e8"))
 	shop_btn.custom_minimum_size = Vector2(126, 48)
 	if economy.is_max_shop_level():
 		shop_btn.text = "MAKSİMUM"
 		shop_btn.disabled = true
+		sinfo.add_child(_make_label("Tüm seviyeler tamamlandı.", 11, Color("#6e5840")))
 	else:
 		var scost: int = economy.get_shop_upgrade_cost()
-		shop_btn.text = "Büyüt
+		shop_btn.text = "YÜKSELT
 ₺%s" % _fmt(scost)
 		shop_btn.disabled = economy.cash < scost
+		sinfo.add_child(_make_label("Sonraki seviye için gereken: ₺%s" % _fmt(scost), 11, Color("#6e5840")))
 	shop_btn.pressed.connect(func():
 		if economy.upgrade_shop():
 			sound_manager.play("upgrade")
@@ -636,7 +856,7 @@ func _rebuild_upgrade_tab() -> void:
 		info.add_child(_make_label("Fiyat: ₺%s (+₺%s)  ·  Kapasite: %s (+%s)" % [
 			GameCatalog.get_product_price(prod),
 			prod["price_step"],
-			GameCatalog.get_product_capacity(prod),
+			GameCatalog.get_product_capacity(prod, economy.shop_level),
 			prod["capacity_step"]
 		], 11, Color("#6e5840")))
 
@@ -900,19 +1120,104 @@ func _on_status_updated(msg: String) -> void:
 func _on_shop_upgraded(_new_lvl: int) -> void:
 	_refresh_ui()
 
+func _on_shop_stage_changed(stage_index: int, new_level: int) -> void:
+	var stage_def: Dictionary = GameCatalog.get_shop_stage_definition(new_level)
+	var stage_start: int = int(stage_def["min_level"])
+	var stage_end: int = int(stage_def["max_level"])
+	var products_unlocked: Array[String] = []
+	for product_def in GameCatalog.PRODUCT_DEFS:
+		var unlock_level: int = int(product_def["unlock_shop_level"])
+		if unlock_level >= stage_start and unlock_level <= stage_end:
+			products_unlocked.append(str(product_def["name"]))
+
+	var capacity_bonus: int = int(round((float(stage_def["capacity_multiplier"]) - 1.0) * 100.0))
+	stage_title_label.text = "AŞAMA %s AÇILDI\n%s" % [stage_index, str(stage_def["title"]).to_upper()]
+	stage_body_label.text = "%s\n\nBu aşamaya kadarki raf kapasitesi +%%%s.\nMüşteri kapasitesi: %s\nYeni ürünler: %s" % [
+		str(stage_def["description"]),
+		capacity_bonus,
+		economy.get_max_concurrent_customers(),
+		", ".join(products_unlocked) if not products_unlocked.is_empty() else "Yeni reyonlar ve ürünler"
+	]
+	stage_overlay.modulate.a = 0.0
+	stage_overlay.visible = true
+	create_tween().tween_property(stage_overlay, "modulate:a", 1.0, 0.22)
+
 func _on_village_business_selected(business_id: String) -> void:
 	if business_id == "bakkal":
 		_show_shop_screen()
+	elif business_id == CAFE_BUSINESS_ID and economy.is_business_owned(business_id):
+		_show_cafe_screen()
 
 func _show_village_map() -> void:
 	root_margin.visible = false
 	map_return_button.visible = false
+	cafe_scene.visible = false
+	village_map.set_shop_level(economy.shop_level)
+	_refresh_cafe_map_state()
 	village_map.visible = true
 
 func _show_shop_screen() -> void:
 	village_map.visible = false
+	cafe_scene.visible = false
 	root_margin.visible = true
 	map_return_button.visible = true
+
+func _show_cafe_screen() -> void:
+	village_map.visible = false
+	root_margin.visible = false
+	map_return_button.visible = false
+	cafe_scene.set_wallet_text("₺%s" % _fmt(economy.cash))
+	cafe_scene.visible = true
+
+func _refresh_cafe_map_state() -> void:
+	if village_map == null or economy == null:
+		return
+	village_map.set_cafe_state(
+		economy.shop_level,
+		economy.is_business_owned(CAFE_BUSINESS_ID),
+		economy.get_business_banked_cash(CAFE_BUSINESS_ID)
+	)
+
+func _on_village_business_purchase_requested(business_id: String) -> void:
+	if business_id != CAFE_BUSINESS_ID:
+		return
+	var cost: int = economy.get_business_purchase_cost(business_id)
+	var income_per_hour: int = int(GameCatalog.BUSINESS_DEFS[business_id]["income_per_hour"])
+	var bank_cap: int = income_per_hour * int(GameCatalog.BUSINESS_DEFS[business_id]["bank_cap_hours"])
+	var can_afford: bool = economy.cash >= cost
+	var affordability_text: String = (
+		"Bu satın alma için paran yeterli."
+		if can_afford
+		else "Cüzdanında ₺%s daha gerekiyor." % _fmt(cost - economy.cash)
+	)
+	business_purchase_body_label.text = (
+		"Satın alındığında Köy Kahvesi gelir üretmeye başlar.\n\n"
+		+ "Satın alma bedeli: ₺%s\nSaatlik birikim: ₺%s\nKasa sınırı: ₺%s (8 saat)\n\n%s"
+	) % [
+		_fmt(cost),
+		_fmt(income_per_hour),
+		_fmt(bank_cap),
+		affordability_text
+	]
+	business_purchase_button.disabled = not economy.can_purchase_business(business_id)
+	business_purchase_overlay.visible = true
+
+func _purchase_village_cafe() -> void:
+	if not economy.purchase_business(CAFE_BUSINESS_ID):
+		_refresh_ui()
+		return
+	sound_manager.play("upgrade")
+	economy.save_game()
+	business_purchase_overlay.visible = false
+	_refresh_ui()
+
+func _on_village_business_income_collect_requested(business_id: String) -> void:
+	var amount: int = economy.collect_business_income(business_id)
+	if amount <= 0:
+		return
+	sound_manager.play("cash")
+	economy.save_game()
+	_refresh_ui()
 
 func _clear_children(node: Node) -> void:
 	for child in node.get_children():

@@ -2,7 +2,42 @@ class_name ShopScene
 extends Control
 
 const VIRTUAL_W: float = 660.0
-const VIRTUAL_H: float = 500.0
+const VIRTUAL_H: float = 900.0
+const DRAW_Y_OFFSET: float = 170.0
+
+const STAGE_ONE_BACKGROUND: Texture2D = preload("res://assets/sprites/shop/interior_stage_01.png")
+const STAGE_TWO_BACKGROUND: Texture2D = preload("res://assets/sprites/shop/interior_stage_02.png")
+const STAGE_THREE_BACKGROUND: Texture2D = preload("res://assets/sprites/shop/interior_stage_03.png")
+const STAGE_FOUR_BACKGROUND: Texture2D = preload("res://assets/sprites/shop/interior_stage_04.png")
+const STAGE_FIVE_BACKGROUND: Texture2D = preload("res://assets/sprites/shop/interior_stage_05.png")
+const BREAD_ICONS: Array[String] = [
+	"res://assets/sprites/products/bread.png",
+	"res://assets/sprites/products/simit.png",
+	"res://assets/sprites/products/lavash.png"
+]
+const COOLER_ICONS: Array[String] = [
+	"res://assets/sprites/products/soda.png",
+	"res://assets/sprites/products/ayran.png",
+	"res://assets/sprites/products/salgam.png",
+	"res://assets/sprites/products/soda.png"
+]
+const PRODUCE_ICONS: Array[String] = [
+	"res://assets/sprites/products/tomato.png",
+	"res://assets/sprites/products/apple.png",
+	"res://assets/sprites/products/watermelon.png"
+]
+const DELI_ICONS: Array[String] = [
+	"res://assets/sprites/products/cheese.png",
+	"res://assets/sprites/products/olives.png"
+]
+const NUTS_ICONS: Array[String] = [
+	"res://assets/sprites/products/sunflower.png",
+	"res://assets/sprites/products/lokum.png"
+]
+const HARDWARE_ICONS: Array[String] = [
+	"res://assets/sprites/products/teapot.png",
+	"res://assets/sprites/products/lamp.png"
+]
 
 var economy: EconomyManager
 var sound_manager: SoundManager
@@ -18,7 +53,8 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.randomize()
-	custom_minimum_size = Vector2(0, 500)
+	custom_minimum_size = Vector2(0, 780)
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_preload_textures()
 
 func bind(econ: EconomyManager, snd: SoundManager) -> void:
@@ -128,26 +164,35 @@ func _draw() -> void:
 	var dt: float = economy.day_time if economy != null else 0.18
 	var is_night: bool = dt >= 0.78
 
-	draw_rect(Rect2(0, 0, size.x, size.y), Color("#30231b"))
-	draw_set_transform(Vector2(ox, oy), 0.0, Vector2(scale_f, scale_f))
-
 	var shop_lvl: int = economy.shop_level if economy != null else 1
+	var stage_index: int = GameCatalog.get_shop_stage_index(shop_lvl)
 	var font: Font = ThemeDB.fallback_font
+	var background: Texture2D = STAGE_ONE_BACKGROUND
+	match stage_index:
+		2:
+			background = STAGE_TWO_BACKGROUND
+		3:
+			background = STAGE_THREE_BACKGROUND
+		4:
+			background = STAGE_FOUR_BACKGROUND
+		5:
+			background = STAGE_FIVE_BACKGROUND
+	var room_rect := Rect2(ox, oy, VIRTUAL_W * scale_f, VIRTUAL_H * scale_f)
 
-	_draw_interior_walls(shop_lvl, font, is_night)
-	_draw_interior_floor()
-	_draw_shop_lighting()
+	draw_rect(Rect2(0, 0, size.x, size.y), Color("#241a14"))
+	if background != null:
+		draw_texture_rect(background, room_rect, false)
+	if is_night:
+		draw_rect(room_rect, Color(0.10, 0.13, 0.20, 0.16))
 
-	_draw_wooden_shelf(134.0, 126.0)
-	_draw_grocery_rack(252.0, 126.0, shop_lvl >= 10)
-
-	_draw_bread_crate(72.0, 310.0)
-	_draw_glass_cooler(206.0, 184.0, shop_lvl >= 2)
-	_draw_produce_stand(272.0, 304.0, shop_lvl >= 3)
-	_draw_deli_counter(332.0, 292.0, shop_lvl >= 4)
-	_draw_nuts_corner(386.0, 304.0, shop_lvl >= 7)
-	_draw_hardware_corner(434.0, 296.0, shop_lvl >= 15)
-	_draw_main_counter_and_shopkeeper(486.0, 298.0)
+	draw_set_transform(
+		Vector2(ox, oy + DRAW_Y_OFFSET * scale_f),
+		0.0,
+		Vector2(scale_f, scale_f)
+	)
+	_draw_live_inventory(shop_lvl, font)
+	_draw_counter_keeper()
+	_draw_ambient_lamps()
 
 	if economy != null and int(economy.staff_levels.get("apprentice", 0)) > 0:
 		var app_tex: Texture2D = _textures.get("res://assets/sprites/characters/staff_apprentice.png")
@@ -156,9 +201,9 @@ func _draw() -> void:
 			var app_bob: float = absf(cos(_time_elapsed * 4.5)) * 2.0
 			draw_texture_rect(app_tex, Rect2(app_x, 330.0 - app_bob, 32, 48), false)
 
-	_draw_entrance(is_night)
 	var bell_dx: float = sin(_time_elapsed * 32.0) * 3.0 * _bell_shake
 	draw_rect(Rect2(590 + bell_dx, 184, 8, 9), Color("#e3b64c"))
+	draw_rect(Rect2(592 + bell_dx, 185, 3, 3), Color("#fff1b2"))
 
 	for c in _customers:
 		_draw_customer_agent(c, font)
@@ -182,11 +227,105 @@ func _draw() -> void:
 		var esz: Vector2 = font.get_string_size(ev_title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
 		var ebw: float = esz.x + 28.0
 		var ebx: float = (VIRTUAL_W - ebw) * 0.5
+		draw_set_transform(Vector2(ox, oy), 0.0, Vector2(scale_f, scale_f))
 		draw_rect(Rect2(ebx - 2, 6, ebw + 4, 24), Color("#5c3822"))
 		draw_rect(Rect2(ebx, 8, ebw, 20), Color("#c94a38"))
 		draw_string(font, Vector2(ebx + 14.0, 22.0), ev_title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#fff8e6"))
+		draw_set_transform(
+			Vector2(ox, oy + DRAW_Y_OFFSET * scale_f),
+			0.0,
+			Vector2(scale_f, scale_f)
+		)
 
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+func _draw_live_inventory(shop_lvl: int, font: Font) -> void:
+	if economy == null:
+		return
+
+	_draw_product_row_on_shelf("milk", 151.0, 137.0, 2)
+	_draw_product_row_on_shelf("eggs", 151.0, 167.0, 2)
+	var tarhana: Dictionary = economy.get_product_by_id("tarhana")
+	if not tarhana.is_empty() and economy.is_product_unlocked(tarhana):
+		_draw_product_row_on_shelf("tarhana", 151.0, 197.0, 2)
+
+	if shop_lvl >= 10:
+		_draw_product_row_on_shelf("tea", 269.0, 137.0, 2)
+		var coffee: Dictionary = economy.get_product_by_id("coffee")
+		if not coffee.is_empty() and economy.is_product_unlocked(coffee):
+			_draw_product_row_on_shelf("coffee", 269.0, 167.0, 2)
+		var honey: Dictionary = economy.get_product_by_id("honey")
+		if not honey.is_empty() and economy.is_product_unlocked(honey):
+			_draw_product_row_on_shelf("honey", 269.0, 197.0, 2)
+	else:
+		_draw_locked_tag(257.0, 174.0, "ERZAK · SV.10", font)
+
+	_draw_station_stock("bread_crate", BREAD_ICONS, 76.0, 296.0, 3, 3)
+
+	if shop_lvl >= 2:
+		_draw_station_stock("glass_cooler", COOLER_ICONS, 215.0, 215.0, 4, 2)
+	else:
+		_draw_locked_tag(211.0, 245.0, "SV.2", font)
+
+	if shop_lvl >= 3:
+		_draw_station_stock("produce_stand", PRODUCE_ICONS, 274.0, 303.0, 3, 3)
+	else:
+		_draw_locked_tag(280.0, 333.0, "SV.3", font)
+
+	if shop_lvl >= 4:
+		_draw_station_stock("deli_counter", DELI_ICONS, 337.0, 319.0, 2, 2)
+	else:
+		_draw_locked_tag(342.0, 349.0, "SV.4", font)
+
+	if shop_lvl >= 7:
+		_draw_station_stock("nuts_corner", NUTS_ICONS, 390.0, 322.0, 2, 2)
+	else:
+		_draw_locked_tag(393.0, 337.0, "SV.7", font)
+
+	if shop_lvl >= 15:
+		_draw_station_stock("hardware_corner", HARDWARE_ICONS, 439.0, 316.0, 2, 2)
+	else:
+		_draw_locked_tag(438.0, 335.0, "SV.15", font)
+
+func _draw_station_stock(
+	station_id: String,
+	icon_paths: Array[String],
+	start_x: float,
+	start_y: float,
+	max_icons: int,
+	columns: int
+) -> void:
+	var count: int = int(ceil(economy.get_station_stock_ratio(station_id) * float(max_icons)))
+	for i in range(count):
+		var texture: Texture2D = _textures.get(icon_paths[i % icon_paths.size()])
+		if texture == null:
+			continue
+		var col: int = i % columns
+		var row: int = int(i / columns)
+		var icon_pos := Vector2(start_x + float(col) * 21.0, start_y + float(row) * 28.0)
+		draw_texture_rect(texture, Rect2(icon_pos, Vector2(20, 20)), false)
+
+func _draw_locked_tag(x: float, y: float, text: String, font: Font) -> void:
+	var text_size: Vector2 = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+	var width: float = text_size.x + 10.0
+	draw_rect(Rect2(x - 3.0, y - 10.0, width + 6.0, 17.0), Color("#493322"))
+	draw_rect(Rect2(x - 1.0, y - 8.0, width + 2.0, 13.0), Color("#dbc79f"))
+	draw_string(font, Vector2(x + 2.0, y + 1.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#60462e"))
+
+func _draw_counter_keeper() -> void:
+	var keeper_tex: Texture2D = _textures.get("res://assets/sprites/characters/shopkeeper.png")
+	if keeper_tex == null:
+		return
+	var bob: float = sin(_time_elapsed * 3.2) * 1.5
+	draw_texture_rect(keeper_tex, Rect2(515.0, 250.0 + bob, 36.0, 54.0), false)
+	var blink: float = 0.55 + absf(sin(_time_elapsed * 1.8)) * 0.45
+	draw_rect(Rect2(554, 301, 3, 3), Color(1.0, 0.84, 0.47, blink))
+
+func _draw_ambient_lamps() -> void:
+	var pulse: float = 0.7 + sin(_time_elapsed * 2.1) * 0.06
+	for lamp_x in [142.0, 326.0, 510.0]:
+		draw_rect(Rect2(lamp_x - 17.0, 8.0, 34.0, 5.0), Color(0.97, 0.72, 0.31, 0.07 * pulse))
+		draw_rect(Rect2(lamp_x - 11.0, 2.0, 22.0, 5.0), Color(0.99, 0.78, 0.38, 0.12 * pulse))
 
 func _draw_wholesaler_truck(tx: float, ty: float) -> void:
 	draw_rect(Rect2(tx + 2, ty + 10, 104, 34), Color("#392a20"))
@@ -410,7 +549,7 @@ func _draw_product_row_on_shelf(pid: String, start_x: float, top_y: float, max_i
 	var prod: Dictionary = economy.get_product_by_id(pid)
 	if prod.is_empty():
 		return
-	var cap: float = maxf(1.0, float(GameCatalog.get_product_capacity(prod)))
+	var cap: float = maxf(1.0, float(GameCatalog.get_product_capacity(prod, economy.shop_level)))
 	var ratio: float = clampf(float(prod["stock"]) / cap, 0.0, 1.0)
 	var count: int = int(ceil(ratio * float(max_icons)))
 	var tex: Texture2D = _textures.get(str(prod["icon"]))
@@ -574,17 +713,20 @@ func _draw_main_counter_and_shopkeeper(x: float, y: float) -> void:
 	draw_rect(Rect2(x + 63, y - 4, 13, 2), Color("#fff5db"))
 
 func _draw_customer_agent(c: CustomerAgent, font: Font) -> void:
-	var bob: float = absf(sin(c.walk_phase)) * 3.0
-	var draw_rect_area := Rect2(c.x - 18.0, c.y - 48.0 - bob, 36.0, 54.0)
-	draw_rect(Rect2(c.x - 12.0, c.y + 1.0, 24.0, 4.0), _color_with_alpha(Color("#30241b"), 0.55))
+	var bob: float = absf(sin(c.walk_phase)) * 2.5
+	var sway: float = sin(c.walk_phase * 0.5) * 1.2 if c.walk_phase > 0.0 else 0.0
+	var body_x: float = c.x + sway
+	var draw_rect_area := Rect2(body_x - 18.0, c.y - 48.0 - bob, 36.0, 54.0)
+	draw_rect(Rect2(body_x - 12.0, c.y + 1.0, 24.0, 3.0), _color_with_alpha(Color("#30241b"), 0.48))
+	draw_rect(Rect2(body_x - 8.0, c.y + 4.0, 16.0, 2.0), _color_with_alpha(Color("#30241b"), 0.24))
 	if c.texture != null:
 		if c.facing_left:
-			draw_texture_rect(c.texture, Rect2(c.x + 18.0, c.y - 48.0 - bob, -36.0, 54.0), false)
+			draw_texture_rect(c.texture, Rect2(body_x + 18.0, c.y - 48.0 - bob, -36.0, 54.0), false)
 		else:
 			draw_texture_rect(c.texture, draw_rect_area, false)
 
 	if c.got_item and c.product_icon != null:
-		var hold_x: float = c.x - 16.0 if c.facing_left else c.x + 2.0
+		var hold_x: float = body_x - 16.0 if c.facing_left else body_x + 2.0
 		draw_texture_rect(c.product_icon, Rect2(hold_x, c.y - 22.0 - bob, 16, 16), false)
 
 	if c.bubble_text != "":
@@ -597,7 +739,7 @@ func _draw_customer_agent(c: CustomerAgent, font: Font) -> void:
 		var content_w: float = icon_w + gap + text_size.x
 		var bw: float = content_w + pad_x * 2.0
 		var bh: float = 22.0
-		var bx: float = clampf(c.x - bw * 0.5, 6.0, VIRTUAL_W - bw - 6.0)
+		var bx: float = clampf(body_x - bw * 0.5, 6.0, VIRTUAL_W - bw - 6.0)
 		var by: float = c.y - 78.0 - bob
 
 		var border_col: Color = Color("#9c2b23") if c.bubble_is_error else Color("#5c3822")

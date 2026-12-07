@@ -1,6 +1,70 @@
 class_name GameCatalog
 extends RefCounted
 
+const SHOP_STAGES: Array[Dictionary] = [
+	{
+		"stage": 1,
+		"min_level": 1,
+		"max_level": 4,
+		"title": "Küçük Köy Bakkalı",
+		"description": "Mahallenin ilk rafları, temel ürünleri ve tanıdık müşterileri.",
+		"capacity_multiplier": 1.0,
+		"customer_capacity_bonus": 0,
+		"min_spawn_interval": 1.7
+	},
+	{
+		"stage": 2,
+		"min_level": 5,
+		"max_level": 8,
+		"title": "Gelişen Bakkal",
+		"description": "Yeni reyonlar, daha çeşitli ürünler ve artan raf kapasitesi.",
+		"capacity_multiplier": 1.12,
+		"customer_capacity_bonus": 0,
+		"min_spawn_interval": 1.7
+	},
+	{
+		"stage": 3,
+		"min_level": 9,
+		"max_level": 12,
+		"title": "Büyük Bakkal",
+		"description": "Geniş ürün seçkisi, daha büyük stoklar ve yoğun müşteri akışı.",
+		"capacity_multiplier": 1.24,
+		"customer_capacity_bonus": 0,
+		"min_spawn_interval": 1.7
+	},
+	{
+		"stage": 4,
+		"min_level": 13,
+		"max_level": 16,
+		"title": "Modern Köy Marketi",
+		"description": "Yenilenen dükkân, güçlü raf kapasitesi ve daha hızlı müşteri trafiği.",
+		"capacity_multiplier": 1.36,
+		"customer_capacity_bonus": 1,
+		"min_spawn_interval": 1.6
+	},
+	{
+		"stage": 5,
+		"min_level": 17,
+		"max_level": 20,
+		"title": "Köyün Büyük Marketi",
+		"description": "Köyün en geniş ürün seçkisi ve en yüksek işletme kapasitesi.",
+		"capacity_multiplier": 1.48,
+		"customer_capacity_bonus": 2,
+		"min_spawn_interval": 1.5
+	}
+]
+
+const BUSINESS_DEFS: Dictionary = {
+	"koy_kahvesi": {
+		"id": "koy_kahvesi",
+		"name": "Köy Kahvesi",
+		"unlock_shop_level": 20,
+		"price_basis_shop_level": 19,
+		"income_per_hour": 150000,
+		"bank_cap_hours": 8
+	}
+}
+
 const STATION_DEFS: Dictionary = {
 	"bread_crate": {
 		"id": "bread_crate",
@@ -628,9 +692,11 @@ static func get_product_price(product: Dictionary) -> int:
 	var lvl: int = maxi(1, int(product.get("level", 1)))
 	return int(product["base_price"]) + (lvl - 1) * int(product["price_step"])
 
-static func get_product_capacity(product: Dictionary) -> int:
+static func get_product_capacity(product: Dictionary, shop_level: int = 1) -> int:
 	var lvl: int = maxi(1, int(product.get("level", 1)))
-	return int(product["base_capacity"]) + (lvl - 1) * int(product["capacity_step"])
+	var base_capacity: int = int(product["base_capacity"]) + (lvl - 1) * int(product["capacity_step"])
+	var stage: Dictionary = get_shop_stage_definition(shop_level)
+	return maxi(1, int(round(float(base_capacity) * float(stage["capacity_multiplier"]))))
 
 static func get_base_restock_cost(product: Dictionary) -> int:
 	return int(product["pack_size"]) * int(product["unit_cost"])
@@ -643,13 +709,17 @@ static func get_staff_upgrade_cost(staff_def: Dictionary, current_level: int) ->
 	return int(round(float(staff_def["base_cost"]) * pow(float(staff_def["cost_mult"]), float(current_level))))
 
 static func get_shop_era_title(shop_lvl: int) -> String:
-	if shop_lvl >= 15:
-		return "TARİHİ KÖY MARKETİ"
-	elif shop_lvl >= 10:
-		return "KASABA BAKKALI"
-	elif shop_lvl >= 5:
-		return "TUĞLA KÖY BAKKALI"
-	return "KÖY BAKKALI"
+	return get_shop_stage_title(shop_lvl)
+
+static func get_shop_stage_index(shop_lvl: int) -> int:
+	var safe_level: int = clampi(shop_lvl, 1, 20)
+	return int((safe_level - 1) / 4) + 1
+
+static func get_shop_stage_definition(shop_lvl: int) -> Dictionary:
+	return SHOP_STAGES[get_shop_stage_index(shop_lvl) - 1]
+
+static func get_shop_stage_title(shop_lvl: int) -> String:
+	return str(get_shop_stage_definition(shop_lvl)["title"])
 
 static func get_next_unlock_summary(shop_lvl: int) -> String:
 	var next_lvl: int = 999

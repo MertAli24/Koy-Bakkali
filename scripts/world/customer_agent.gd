@@ -12,7 +12,7 @@ enum State {
 
 const DOOR_X: float = 594.0
 const COUNTER_X: float = 500.0
-const FLOOR_Y: float = 378.0
+const FLOOR_Y: float = 418.0
 const QUEUE_SPACING: float = 32.0
 
 var customer_def: Dictionary

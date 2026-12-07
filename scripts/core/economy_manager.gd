@@ -6,6 +6,7 @@ signal customer_spawn_requested(customer_def: Dictionary, product_def: Dictionar
 signal sale_succeeded(product_id: String, product_name: String, amount: int, station_id: String, is_veresiye: bool)
 signal sale_missed(product_id: String, product_name: String, station_id: String)
 signal shop_upgraded(new_level: int)
+signal shop_stage_changed(stage_index: int, new_level: int)
 signal truck_delivery_triggered
 signal event_started(event_def: Dictionary)
 signal event_ended
@@ -38,6 +39,9 @@ var staff_levels: Dictionary = {
 var veresiye_entries: Array[Dictionary] = []
 var unlocked_achievements: Dictionary = {}
 var active_quest: Dictionary = {}
+var business_ownership: Dictionary = {}
+var business_banked_cash: Dictionary = {}
+var _business_income_fractional: Dictionary = {}
 
 var active_event: Dictionary = {}
 var event_time_left: float = 0.0
@@ -51,10 +55,15 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 func _init() -> void:
 	_rng.randomize()
 	products = GameCatalog.create_initial_products()
+	for business_id in GameCatalog.BUSINESS_DEFS:
+		business_ownership[business_id] = false
+		business_banked_cash[business_id] = 0
+		_business_income_fractional[business_id] = 0.0
 	_generate_new_quest()
 
 func tick(delta: float, active_customer_count: int) -> void:
 	day_time = fmod(day_time + delta / 180.0, 1.0)
+	_accrue_business_income(delta)
 
 	if not active_event.is_empty():
 		event_time_left -= delta
@@ -107,7 +116,7 @@ func _run_apprentice_auto_restock() -> void:
 		var prod: Dictionary = products[i]
 		if not is_product_unlocked(prod):
 			continue
-		var cap: int = GameCatalog.get_product_capacity(prod)
+		var cap: int = GameCatalog.get_product_capacity(prod, shop_level)
 		var stock: int = int(prod["stock"])
 		if float(stock) <= float(cap) * 0.25:
 			var cost: int = get_discounted_restock_cost(prod)
@@ -120,13 +129,19 @@ func _run_apprentice_auto_restock() -> void:
 				break
 
 func get_customer_spawn_interval() -> float:
-	var base_iv: float = maxf(1.7, 5.8 * pow(0.91, float(shop_level - 1)))
+	var stage: Dictionary = GameCatalog.get_shop_stage_definition(shop_level)
+	var base_iv: float = maxf(
+		float(stage["min_spawn_interval"]),
+		5.8 * pow(0.91, float(shop_level - 1))
+	)
 	if not active_event.is_empty():
 		base_iv *= float(active_event.get("spawn_mult", 1.0))
 	return maxf(1.0, base_iv)
 
 func get_max_concurrent_customers() -> int:
+	var stage: Dictionary = GameCatalog.get_shop_stage_definition(shop_level)
 	var base_max: int = mini(6, 2 + int(shop_level / 3))
+	base_max = mini(8, base_max + int(stage["customer_capacity_bonus"]))
 	if not active_event.is_empty() and str(active_event.get("id", "")) == "friday_market":
 		base_max += 2
 	return base_max
@@ -153,7 +168,110 @@ func get_prestige_multiplier() -> float:
 	return 1.0 + float(prestige_stars) * 0.15
 
 func get_shop_upgrade_cost() -> int:
-	return int(round(float(BASE_SHOP_UPGRADE_COST) * pow(1.78, float(shop_level - 1))))
+	return _get_shop_upgrade_cost_at_level(shop_level)
+
+func _get_shop_upgrade_cost_at_level(level: int) -> int:
+	return int(round(float(BASE_SHOP_UPGRADE_COST) * pow(1.78, float(level - 1))))
+
+func is_business_owned(business_id: String) -> bool:
+	return bool(business_ownership.get(business_id, false))
+
+func get_business_banked_cash(business_id: String) -> int:
+	return maxi(0, int(business_banked_cash.get(business_id, 0)))
+
+func get_business_purchase_cost(business_id: String) -> int:
+	var business_def: Dictionary = GameCatalog.BUSINESS_DEFS.get(business_id, {})
+	if business_def.is_empty():
+		return 0
+	return _get_shop_upgrade_cost_at_level(int(business_def["price_basis_shop_level"]))
+
+func can_purchase_business(business_id: String) -> bool:
+	var business_def: Dictionary = GameCatalog.BUSINESS_DEFS.get(business_id, {})
+	if business_def.is_empty() or is_business_owned(business_id):
+		return false
+	return (
+		shop_level >= int(business_def["unlock_shop_level"])
+		and cash >= get_business_purchase_cost(business_id)
+	)
+
+func purchase_business(business_id: String) -> bool:
+	var business_def: Dictionary = GameCatalog.BUSINESS_DEFS.get(business_id, {})
+	if business_def.is_empty():
+		status_updated.emit("Bu işletme bulunamadı.")
+		return false
+	if is_business_owned(business_id):
+		status_updated.emit("%s zaten sana ait." % business_def["name"])
+		return false
+	if shop_level < int(business_def["unlock_shop_level"]):
+		status_updated.emit("%s için Bakkalın 20. seviyeye ulaşmalı." % business_def["name"])
+		return false
+
+	var cost: int = get_business_purchase_cost(business_id)
+	if cash < cost:
+		status_updated.emit("%s için ₺%s gerekiyor." % [business_def["name"], cost])
+		return false
+
+	cash -= cost
+	business_ownership[business_id] = true
+	business_banked_cash[business_id] = 0
+	_business_income_fractional[business_id] = 0.0
+	status_updated.emit("%s satın alındı! Geliri haritadan toplayabilirsin." % business_def["name"])
+	state_changed.emit()
+	return true
+
+func collect_business_income(business_id: String) -> int:
+	if not is_business_owned(business_id):
+		return 0
+	var amount: int = get_business_banked_cash(business_id)
+	if amount <= 0:
+		return 0
+
+	business_banked_cash[business_id] = 0
+	cash += amount
+	lifetime_earnings += amount
+	_advance_quest("earn", amount)
+	status_updated.emit("%s kasasından ₺%s topladın." % [
+		GameCatalog.BUSINESS_DEFS[business_id]["name"],
+		amount
+	])
+	_check_achievements()
+	state_changed.emit()
+	return amount
+
+func _get_business_bank_cap(business_id: String) -> int:
+	var business_def: Dictionary = GameCatalog.BUSINESS_DEFS.get(business_id, {})
+	if business_def.is_empty():
+		return 0
+	return int(business_def["income_per_hour"]) * int(business_def["bank_cap_hours"])
+
+func _accrue_business_income(seconds: float) -> int:
+	if seconds <= 0.0:
+		return 0
+
+	var total_added: int = 0
+	for business_id_variant in GameCatalog.BUSINESS_DEFS:
+		var business_id: String = str(business_id_variant)
+		if not is_business_owned(business_id):
+			continue
+		var cap: int = _get_business_bank_cap(business_id)
+		var banked: int = get_business_banked_cash(business_id)
+		if banked >= cap:
+			_business_income_fractional[business_id] = 0.0
+			continue
+
+		var business_def: Dictionary = GameCatalog.BUSINESS_DEFS[business_id]
+		var remainder: float = float(_business_income_fractional.get(business_id, 0.0))
+		var exact_income: float = (
+			float(business_def["income_per_hour"]) * seconds / 3600.0
+			+ remainder
+		)
+		var added: int = mini(cap - banked, int(floor(exact_income)))
+		business_banked_cash[business_id] = banked + added
+		_business_income_fractional[business_id] = exact_income - float(int(floor(exact_income)))
+		if int(business_banked_cash[business_id]) >= cap:
+			_business_income_fractional[business_id] = 0.0
+		total_added += added
+	return total_added
 
 func is_max_shop_level() -> bool:
 	return shop_level >= MAX_SHOP_LEVEL
@@ -180,7 +298,7 @@ func get_station_stock_ratio(station_id: String) -> float:
 	for p in products:
 		if str(p["station"]) == station_id and is_product_unlocked(p):
 			total_stock += int(p["stock"])
-			total_cap += GameCatalog.get_product_capacity(p)
+			total_cap += GameCatalog.get_product_capacity(p, shop_level)
 	if total_cap <= 0:
 		return 0.0
 	return clampf(float(total_stock) / float(total_cap), 0.0, 1.0)
@@ -323,7 +441,7 @@ func restock_product(index: int) -> bool:
 	var prod: Dictionary = products[index]
 	if not is_product_unlocked(prod):
 		return false
-	var cap: int = GameCatalog.get_product_capacity(prod)
+	var cap: int = GameCatalog.get_product_capacity(prod, shop_level)
 	var current_stock: int = int(prod["stock"])
 	if current_stock >= cap:
 		status_updated.emit("%s rafı zaten tamamen dolu." % prod["name"])
@@ -349,7 +467,7 @@ func restock_product_full(index: int) -> int:
 	if not is_product_unlocked(prod):
 		return 0
 	var packs_bought: int = 0
-	var cap: int = GameCatalog.get_product_capacity(prod)
+	var cap: int = GameCatalog.get_product_capacity(prod, shop_level)
 	var cost: int = get_discounted_restock_cost(prod)
 	while int(prod["stock"]) < cap and cash >= cost:
 		cash -= cost
@@ -369,7 +487,7 @@ func restock_all_affordable() -> int:
 		var prod: Dictionary = products[i]
 		if not is_product_unlocked(prod):
 			continue
-		var cap: int = GameCatalog.get_product_capacity(prod)
+		var cap: int = GameCatalog.get_product_capacity(prod, shop_level)
 		if int(prod["stock"]) < cap and cash >= get_discounted_restock_cost(prod):
 			if restock_product(i):
 				count += 1
@@ -430,6 +548,7 @@ func upgrade_shop() -> bool:
 		status_updated.emit("Dükkân büyütme için ₺%s gerekiyor." % cost)
 		return false
 
+	var previous_stage: int = GameCatalog.get_shop_stage_index(shop_level)
 	cash -= cost
 	shop_level += 1
 	for prod in products:
@@ -439,6 +558,9 @@ func upgrade_shop() -> bool:
 	_check_achievements()
 	shop_upgraded.emit(shop_level)
 	state_changed.emit()
+	var current_stage: int = GameCatalog.get_shop_stage_index(shop_level)
+	if current_stage > previous_stage:
+		shop_stage_changed.emit(current_stage, shop_level)
 	return true
 
 func _generate_new_quest() -> void:
@@ -569,6 +691,11 @@ func reset_all_progress() -> void:
 	prestige_stars = 0
 	products = GameCatalog.create_initial_products()
 	staff_levels = {"apprentice": 0, "cashier": 0, "driver": 0}
+	for business_id_variant in GameCatalog.BUSINESS_DEFS:
+		var business_id: String = str(business_id_variant)
+		business_ownership[business_id] = false
+		business_banked_cash[business_id] = 0
+		_business_income_fractional[business_id] = 0.0
 	veresiye_entries.clear()
 	unlocked_achievements.clear()
 	active_event = {}
@@ -596,13 +723,21 @@ func load_game() -> int:
 	muted = bool(config.get_value("settings", "muted", false))
 	music_muted = bool(config.get_value("settings", "music_muted", false))
 
+	for business_id_variant in GameCatalog.BUSINESS_DEFS:
+		var business_id: String = str(business_id_variant)
+		var owned: bool = bool(config.get_value("businesses", "%s_owned" % business_id, false))
+		var banked: int = int(config.get_value("businesses", "%s_banked_cash" % business_id, 0))
+		business_ownership[business_id] = owned
+		business_banked_cash[business_id] = clampi(banked, 0, _get_business_bank_cap(business_id)) if owned else 0
+		_business_income_fractional[business_id] = 0.0
+
 	for k in staff_levels.keys():
 		staff_levels[k] = clampi(int(config.get_value("staff", k, 0)), 0, 10)
 
 	for prod in products:
 		var pid: String = str(prod["id"])
 		prod["level"] = clampi(int(config.get_value("product_levels", pid, 1)), 1, MAX_PRODUCT_LEVEL)
-		var cap: int = GameCatalog.get_product_capacity(prod)
+		var cap: int = GameCatalog.get_product_capacity(prod, shop_level)
 		prod["stock"] = clampi(int(config.get_value("products", pid, prod["stock"])), 0, cap)
 
 	var saved_ach: Variant = config.get_value("achievements", "unlocked", {})
@@ -636,6 +771,15 @@ func save_game() -> void:
 	config.set_value("settings", "muted", muted)
 	config.set_value("settings", "music_muted", music_muted)
 
+	for business_id_variant in GameCatalog.BUSINESS_DEFS:
+		var business_id: String = str(business_id_variant)
+		config.set_value("businesses", "%s_owned" % business_id, is_business_owned(business_id))
+		config.set_value(
+			"businesses",
+			"%s_banked_cash" % business_id,
+			clampi(get_business_banked_cash(business_id), 0, _get_business_bank_cap(business_id))
+		)
+
 	for k in staff_levels.keys():
 		config.set_value("staff", k, int(staff_levels[k]))
 
@@ -652,8 +796,16 @@ func save_game() -> void:
 
 func process_offline_progress(last_seen: int, now: int) -> Dictionary:
 	var away_seconds: int = clampi(now - last_seen, 0, OFFLINE_CAP_SECONDS)
+	var business_income: int = _accrue_business_income(float(away_seconds))
 	if away_seconds < 60:
-		return {"earnings": 0, "sales": 0, "away_seconds": away_seconds}
+		if business_income > 0:
+			state_changed.emit()
+		return {
+			"earnings": 0,
+			"sales": 0,
+			"away_seconds": away_seconds,
+			"business_income": business_income
+		}
 
 	for entry in veresiye_entries:
 		entry["remaining"] = maxf(0.0, float(entry["remaining"]) - float(away_seconds))
@@ -669,7 +821,7 @@ func process_offline_progress(last_seen: int, now: int) -> Dictionary:
 		if has_apprentice:
 			for p in products:
 				if is_product_unlocked(p):
-					var cap: int = GameCatalog.get_product_capacity(p)
+					var cap: int = GameCatalog.get_product_capacity(p, shop_level)
 					if float(p["stock"]) <= float(cap) * 0.25:
 						var rcost: int = get_discounted_restock_cost(p)
 						if cash + earnings >= rcost:
@@ -694,10 +846,12 @@ func process_offline_progress(last_seen: int, now: int) -> Dictionary:
 		lifetime_earnings += earnings
 	if sales > 0:
 		_check_achievements()
+	if sales > 0 or business_income > 0:
 		state_changed.emit()
 
 	return {
 		"earnings": earnings,
 		"sales": sales,
-		"away_seconds": away_seconds
+		"away_seconds": away_seconds,
+		"business_income": business_income
 	}

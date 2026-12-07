@@ -2,13 +2,32 @@ class_name VillageMap
 extends Control
 
 signal business_selected(business_id: String)
+signal business_purchase_requested(business_id: String)
+signal business_income_collect_requested(business_id: String)
 
 const MAP_SIZE := Vector2(720.0, 1280.0)
+const BAKKAL_ART_RECT := Rect2(240, 500, 260, 280)
+const CAFE_BUSINESS_ID: String = "koy_kahvesi"
+const CAFE_COLLECT_RECT := Rect2(108, 274, 128, 40)
+const CAFE_OPEN_BADGE_RECT := Rect2(177, 353, 40, 30)
+const BAKKAL_STAGE_01: Texture2D = preload("res://assets/sprites/village/bakkal_stage_01.png")
+const BAKKAL_STAGE_02: Texture2D = preload("res://assets/sprites/village/bakkal_stage_02.png")
+const BAKKAL_STAGE_03: Texture2D = preload("res://assets/sprites/village/bakkal_stage_03.png")
+const BAKKAL_STAGE_04: Texture2D = preload("res://assets/sprites/village/bakkal_stage_04.png")
+const BAKKAL_STAGE_05: Texture2D = preload("res://assets/sprites/village/bakkal_stage_05.png")
 
 var _map_artwork: TextureRect
+var _bakkal_artwork: TextureRect
+var _shop_stage: int = 0
+var _shop_level: int = 1
+var _cafe_owned: bool = false
+var _cafe_collect_button: Button
+var _cafe_open_badge: PanelContainer
 var _title_panel: PanelContainer
 var _cash_label: Label
 var _footer_panel: PanelContainer
+var _footer_title: Label
+var _footer_hint: Label
 var _notice_panel: PanelContainer
 var _notice_label: Label
 var _business_buttons: Array[Control] = []
@@ -25,6 +44,7 @@ func _ready() -> void:
 	_map_artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_map_artwork.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_build_backdrop()
+	_build_bakkal_artwork()
 	_build_header()
 	_build_business_markers()
 	_build_footer()
@@ -73,6 +93,61 @@ func set_cash_text(text: String) -> void:
 	if _cash_label != null:
 		_cash_label.text = text
 
+func set_shop_level(shop_level: int) -> void:
+	_shop_level = shop_level
+	var next_stage: int = GameCatalog.get_shop_stage_index(shop_level)
+	if next_stage == _shop_stage:
+		return
+	_shop_stage = next_stage
+	if _bakkal_artwork != null:
+		_bakkal_artwork.texture = _get_bakkal_stage_texture(_shop_stage)
+
+func set_cafe_state(shop_level: int, is_owned: bool, banked_cash: int) -> void:
+	_shop_level = shop_level
+	_cafe_owned = is_owned
+	if _business_labels.size() > 1:
+		var unlock_level: int = int(GameCatalog.BUSINESS_DEFS[CAFE_BUSINESS_ID]["unlock_shop_level"])
+		if _cafe_owned:
+			_business_labels[1].text = "KÖY KAHVESİ\nAÇIK"
+		elif _shop_level >= unlock_level:
+			_business_labels[1].text = "KÖY KAHVESİ\nSATIN AL"
+		else:
+			_business_labels[1].text = "KÖY KAHVESİ\nBAKKAL SV. %s GEREKLİ" % unlock_level
+	if _footer_title != null:
+		_footer_title.text = "YENİ DURAK: KÖY KAHVESİ" if _cafe_owned else "İLK DURAĞIN: BAKKAL"
+	if _footer_hint != null:
+		_footer_hint.text = (
+			"Gelir balonuna dokunarak kahve kasasını topla."
+			if _cafe_owned
+			else "Köy Kahvesi Bakkal 20. seviyede açılır."
+		)
+	if _cafe_collect_button != null:
+		_cafe_collect_button.visible = _cafe_owned and banked_cash > 0
+		_cafe_collect_button.text = "₺%s" % _format_amount(banked_cash)
+	if _cafe_open_badge != null:
+		_cafe_open_badge.visible = _cafe_owned
+
+func _build_bakkal_artwork() -> void:
+	_bakkal_artwork = TextureRect.new()
+	_bakkal_artwork.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_bakkal_artwork.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bakkal_artwork.stretch_mode = TextureRect.STRETCH_SCALE
+	_bakkal_artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_bakkal_artwork)
+	set_shop_level(1)
+
+func _get_bakkal_stage_texture(stage: int) -> Texture2D:
+	match stage:
+		2:
+			return BAKKAL_STAGE_02
+		3:
+			return BAKKAL_STAGE_03
+		4:
+			return BAKKAL_STAGE_04
+		5:
+			return BAKKAL_STAGE_05
+	return BAKKAL_STAGE_01
+
 func _build_business_markers() -> void:
 	_add_business_marker(
 		"bakkal",
@@ -102,6 +177,31 @@ func _build_business_markers() -> void:
 		"MANAV\nKİLİTLİ",
 		false
 	)
+	_cafe_collect_button = Button.new()
+	_cafe_collect_button.focus_mode = Control.FOCUS_NONE
+	_cafe_collect_button.visible = false
+	_cafe_collect_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_cafe_collect_button.add_theme_font_size_override("font_size", 12)
+	_cafe_collect_button.add_theme_color_override("font_color", Color("#4f331f"))
+	_cafe_collect_button.add_theme_stylebox_override("normal", _panel_style())
+	_cafe_collect_button.add_theme_stylebox_override("hover", _highlight_style())
+	_cafe_collect_button.add_theme_stylebox_override("pressed", _highlight_style(true))
+	_cafe_collect_button.pressed.connect(func():
+		business_income_collect_requested.emit(CAFE_BUSINESS_ID)
+	)
+	add_child(_cafe_collect_button)
+	_place_on_map(_cafe_collect_button, CAFE_COLLECT_RECT)
+
+	_cafe_open_badge = _make_panel()
+	_cafe_open_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cafe_open_badge.visible = false
+	var open_label := _make_label("AÇIK", 9, Color("#f0d48e"), true)
+	open_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	open_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	open_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cafe_open_badge.add_child(open_label)
+	add_child(_cafe_open_badge)
+	_place_on_map(_cafe_open_badge, CAFE_OPEN_BADGE_RECT)
 
 func _add_business_marker(
 	business_id: String,
@@ -120,7 +220,14 @@ func _add_business_marker(
 	button.add_theme_stylebox_override("focus", _transparent_style())
 	button.tooltip_text = label_text.replace("\n", " · ")
 	button.pressed.connect(func():
-		if is_open:
+		if business_id == CAFE_BUSINESS_ID:
+			if _cafe_owned:
+				business_selected.emit(business_id)
+			elif _shop_level >= int(GameCatalog.BUSINESS_DEFS[CAFE_BUSINESS_ID]["unlock_shop_level"]):
+				business_purchase_requested.emit(business_id)
+			else:
+				_show_locked_notice("KÖY KAHVESİ — BAKKAL 20. SEVİYEDE AÇILIR")
+		elif is_open:
 			business_selected.emit(business_id)
 		else:
 			_show_locked_notice(label_text.get_slice("\n", 0))
@@ -157,12 +264,12 @@ func _build_footer() -> void:
 	stack.add_theme_constant_override("separation", 2)
 	margin.add_child(stack)
 
-	var first := _make_label("İLK DURAĞIN: BAKKAL", 14, Color("#fff1c8"), true)
-	first.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	stack.add_child(first)
-	var second := _make_label("Köy Kahvesi, Fırın ve Manav şimdilik kilitli.", 11, Color("#e3c991"))
-	second.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	stack.add_child(second)
+	_footer_title = _make_label("İLK DURAĞIN: BAKKAL", 14, Color("#fff1c8"), true)
+	_footer_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stack.add_child(_footer_title)
+	_footer_hint = _make_label("Köy Kahvesi Bakkal 20. seviyede açılır.", 11, Color("#e3c991"))
+	_footer_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stack.add_child(_footer_hint)
 
 func _build_notice() -> void:
 	_notice_panel = _make_panel()
@@ -186,10 +293,13 @@ func _layout_map() -> void:
 	_place_on_map(_title_panel, Rect2(20, 28, 680, 92))
 	_place_on_map(_footer_panel, Rect2(22, 1150, 676, 92))
 	_place_on_map(_notice_panel, Rect2(70, 1060, 580, 64))
+	_place_on_map(_bakkal_artwork, BAKKAL_ART_RECT)
 
 	for i in range(_business_buttons.size()):
 		_place_on_map(_business_buttons[i], _business_rects[i])
 		_place_on_map(_business_labels[i], _label_rects[i])
+	_place_on_map(_cafe_collect_button, CAFE_COLLECT_RECT)
+	_place_on_map(_cafe_open_badge, CAFE_OPEN_BADGE_RECT)
 
 func _place_on_map(control: Control, design_rect: Rect2) -> void:
 	if control == null:
@@ -201,6 +311,18 @@ func _show_locked_notice(business_name: String) -> void:
 	_notice_label.text = "%s — BU İŞLETME ŞİMDİLİK KİLİTLİ" % business_name
 	_notice_panel.visible = true
 	_notice_time_left = 2.6
+
+func _format_amount(amount: int) -> String:
+	var raw: String = str(maxi(0, amount))
+	var formatted: String = ""
+	var digits: int = 0
+	for i in range(raw.length() - 1, -1, -1):
+		formatted = raw.substr(i, 1) + formatted
+		digits += 1
+		if digits == 3 and i > 0:
+			formatted = "." + formatted
+			digits = 0
+	return formatted
 
 func _make_panel() -> PanelContainer:
 	var panel := PanelContainer.new()
